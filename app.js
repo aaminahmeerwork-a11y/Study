@@ -328,7 +328,7 @@ const typeIcon = it => it.type === "read" ? "book" : it.type === "computer" ? "c
 const TABS = [["today", "Today"], ["timer", "Timer"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
 let tab = "today";
 function renderSide() {
-  $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "#fff")}</span>Study</div>
+  $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "var(--ink)")}</span>Study</div>
     ${TABS.map(([k, l]) => `<button type="button" class="nav" data-tab="${k}" aria-current="${tab === k ? "page" : "false"}">${ic(k === "calendar" ? "calendar" : k, 18)}${l}</button>`).join("")}
     <div class="mods"><div class="lbl">Modules</div>${MODS.map(m => { const p = modPct(m); return `<div style="display:flex;flex-direction:column;gap:6px"><div class="row small" style="justify-content:space-between"><strong>${m}</strong><span class="muted">${p}%</span></div>${bar(p, `var(--${m})`)}</div>`; }).join("")}</div>`;
   $$("#side [data-tab]").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
@@ -357,7 +357,7 @@ function renderToday() {
   const nextPct = next ? pctOf(tmaSegment(next.module, next.tma)) : 0;
   const daysTo = next ? P.daysBetween(todayISO(), next.cutoff) : 0;
   const q = quoteFor(T.date), st = streak();
-  const dots = Array.from({ length: 7 }, (_, i) => { const d = P.addDays(todayISO(), i - 6); const off = P.cap(d, S.settings) === 0 && !studiedOn(d); return `<span title="${nice(d)}" style="width:14px;height:14px;border-radius:5px;background:${studiedOn(d) ? "var(--warn)" : off ? "transparent" : "var(--card)"};${off ? "border:1.5px dashed var(--muted)" : ""}"></span>`; }).join("");
+  const dots = Array.from({ length: 7 }, (_, i) => { const d = P.addDays(todayISO(), i - 6); const off = P.cap(d, S.settings) === 0 && !studiedOn(d); return `<span title="${nice(d)}" style="width:14px;height:14px;border-radius:5px;background:${studiedOn(d) ? "#E89AAE" : off ? "transparent" : "var(--card)"};${off ? "border:1.5px dashed var(--muted)" : ""}"></span>`; }).join("");
   const r1 = [["MST374", "70+", Math.min(100, Math.round(modPct("MST374")))], ["M348", "70+", modPct("M348")], ["M248", "55+", modPct("M248")]];
   const backupDue = !S.lastBackup || Date.now() - S.lastBackup > 7 * 864e5;
   const sunday = new Date().getDay() === 0;
@@ -367,9 +367,9 @@ function renderToday() {
       <div class="row"><button class="btn pri" id="t-timer">${ic(S.timer.mode === "study" ? "pause" : "play", 14)}${S.timer.mode === "study" ? "Stopwatch running" : "Start stopwatch"}</button></div></div>`;
   if (sunday) html += `<div class="banner" style="background:var(--sky)"><span><strong>It's Sunday.</strong> Your weekly review is ready.</span><button class="btn pri" data-go="review">See this week</button></div>`;
   html += `<div class="grid g4">
-    <section class="tile" style="background:var(--lilac)">${ring(pct, 76, 9, "var(--acc)", `Today ${pct}% done`)}<div class="big">${done} / ${tot}</div></section>
-    <section class="tile" style="background:var(--apricot)"><span style="width:50px;height:50px;border-radius:16px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("flame", 26, "var(--warn)")}</span><div style="display:flex;flex-direction:column;gap:6px"><div class="big">${st} day${st === 1 ? "" : "s"}</div><div style="display:flex;gap:4px">${dots}</div></div></section>
-    <section class="tile" style="background:var(--butter)"><div style="display:flex;flex-direction:column;gap:5px;width:100%">${next ? `<div class="small muted">${next.module} ${esc(next.tma)}</div><div class="big">${daysTo === 0 ? "Today" : daysTo + " day" + (daysTo === 1 ? "" : "s")}</div>${bar(nextPct, "var(--ink)")}<div class="small muted">${nice(next.cutoff)} · ${nextPct}% done</div>` : `<div class="big">No deadlines</div>`}</div></section>
+    <section class="tile" style="background:var(--lilac)">${ring(pct, 76, 9, "#B9A5EA", `Today ${pct}% done`)}<div class="big">${done} / ${tot}</div></section>
+    <section class="tile" style="background:var(--rose)"><span style="width:50px;height:50px;border-radius:16px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("flame", 26, "var(--warn)")}</span><div style="display:flex;flex-direction:column;gap:6px"><div class="big">${st} day${st === 1 ? "" : "s"}</div><div style="display:flex;gap:4px">${dots}</div></div></section>
+    <section class="tile" style="background:var(--butter)"><div style="display:flex;flex-direction:column;gap:5px;width:100%">${next ? `<div class="small muted">${next.module} ${esc(next.tma)}</div><div class="big">${daysTo === 0 ? "Today" : daysTo + " day" + (daysTo === 1 ? "" : "s")}</div>${bar(nextPct, "var(--M248)")}<div class="small muted">${nice(next.cutoff)} · ${nextPct}% done</div>` : `<div class="big">No deadlines</div>`}</div></section>
   </div>`;
   // today list
   let list = "";
@@ -382,7 +382,7 @@ function renderToday() {
   html += `<div class="grid g2"><section class="card">${list}
       <div class="row"><button class="btn line" id="t-next">Do the next one</button>${T.kind !== "work" && !T.entries.length ? `<button class="btn" id="t-anyway">Study anyway</button>` : ""}</div></section>
     <div style="display:flex;flex-direction:column;gap:14px">${timerCard(true)}
-      <section class="card" style="background:var(--sage)"><blockquote style="margin:0;font-size:20px;line-height:1.4;font-weight:700">“${esc(q.q)}”</blockquote><div class="small muted">${esc(q.s)}</div></section></div></div>`;
+      <section class="card" style="background:var(--apricot)"><blockquote style="margin:0;font-size:20px;line-height:1.4;font-weight:700">“${esc(q.q)}”</blockquote><div class="small muted">${esc(q.s)}</div></section></div></div>`;
   // module rings + deadlines
   html += `<div class="grid g3">${MODS.map(m => { const n = nextTMA(m); const seg = n ? tmaSegment(m, n.tma) : []; const p2 = pctOf(seg); const f = n && fin[m + "|" + n.tma];
       const status = !n ? `<span class="ok">All done</span>` : statusHtml(f, n.target, n.cutoff);
@@ -431,13 +431,13 @@ function bindToday() {
 function timerCard(compact) {
   const T = S.timer;
   const label = T.pomo ? (T.pomo.phase === "work" ? "Pomodoro · focus" : "Pomodoro · break") : T.mode === "study" ? "Stopwatch · studying" : T.mode === "break" ? "Stopwatch · on a break" : "Stopwatch";
-  const btns = T.mode === "idle" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Start</button><button class="btn line" style="color:#fff;border-color:rgba(255,255,255,.45)" data-tm="pomo">${ic("timer", 16, "#fff")}Pomodoro</button>`
-    : T.mode === "study" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="stop">${ic("pause", 14)}Stop</button><button class="btn line" style="color:#fff;border-color:rgba(255,255,255,.45)" data-tm="break">${ic("coffee", 16, "#fff")}Take a break</button>`
-    : `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Back to work</button><button class="btn line" style="color:#fff;border-color:rgba(255,255,255,.45)" data-tm="stop">Stop</button>`;
-  return `<section class="card" style="background:var(--timerbg);color:#fff">
+  const btns = T.mode === "idle" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Start</button><button class="btn line" style="border-color:var(--ink)" data-tm="pomo">${ic("timer", 16)}Pomodoro</button>`
+    : T.mode === "study" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="stop">${ic("pause", 14)}Stop</button><button class="btn line" style="border-color:var(--ink)" data-tm="break">${ic("coffee", 16)}Take a break</button>`
+    : `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Back to work</button><button class="btn line" style="border-color:var(--ink)" data-tm="stop">Stop</button>`;
+  return `<section class="card" style="background:var(--timerbg);color:var(--timerink)">
     ${T.pomo ? `<div class="small" style="font-weight:700">${T.pomo.phase === "work" ? "Pomodoro" : "Pomodoro break"}</div>` : T.mode === "break" ? `<div class="small" style="font-weight:700">On a break</div>` : ""}
     <div class="clock" id="clock" style="${compact ? "font-size:48px" : ""}">00:00:00</div>
-    <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("book", 18, "#fff")}<span id="studied">0m</span></div></div><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("coffee", 18, "#fff")}<span id="breaks">0m</span></div></div></div>
+    <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.6)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("book", 18)}<span id="studied">0m</span></div></div><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.6)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("coffee", 18)}<span id="breaks">0m</span></div></div></div>
     <div class="row">${btns}</div></section>`;
 }
 function bindTimerButtons() {
