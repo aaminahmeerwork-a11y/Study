@@ -172,7 +172,7 @@ function pickModule() {
 function dayLog(d) { return S.daylog[d] = S.daylog[d] || { study: 0, brk: 0, breaks: 0 }; }
 function closeSegment() {
   const T = S.timer, now = Date.now();
-  if (T.mode === "study") { dayLog(P.toISO(new Date(T.since))).study += now - T.since; T.sinceTick += now - T.since; }
+  if (T.mode === "study") { dayLog(P.toISO(new Date(T.since))).study += now - T.since; T.sinceTick += now - T.since; T.session = (T.session || 0) + (now - T.since); }
   if (T.mode === "break") dayLog(P.toISO(new Date(T.since))).brk += now - T.since;
   T.since = now;
 }
@@ -181,6 +181,8 @@ function resetTickClock() { const T = S.timer; if (T.mode === "study") { closeSe
 function startStudy() { closeSegment(); S.timer.mode = "study"; S.timer.since = Date.now(); S.timer.breakEnd = 0; save(); render(); }
 function startBreak() { closeSegment(); S.timer.mode = "break"; S.timer.since = Date.now(); S.timer.breakEnd = Date.now() + (S.timer.breakMin || 10) * 60000; dayLog(todayISO()).breaks++; S.timer.pomo = null; save(); render(); }
 function stopTimer() { closeSegment(); S.timer.mode = "idle"; S.timer.breakEnd = 0; S.timer.pomo = null; save(); render(); }
+function resetTimer() { closeSegment(); S.timer.mode = "idle"; S.timer.session = 0; S.timer.breakEnd = 0; S.timer.pomo = null; save(); render(); }
+const sessionMs = () => (S.timer.session || 0) + (S.timer.mode === "study" ? Date.now() - S.timer.since : 0);
 function startPomodoro() { closeSegment(); S.timer.mode = "study"; S.timer.since = Date.now(); S.timer.pomo = { phase: "work", end: Date.now() + S.pomo.work * 60000, len: S.pomo.work * 60000 }; save(); render(); }
 function todayStudied() { const l = dayLog(todayISO()); return l.study + (S.timer.mode === "study" && P.toISO(new Date(S.timer.since)) === todayISO() ? Date.now() - S.timer.since : 0); }
 function todayBreaks() { const l = dayLog(todayISO()); return l.brk + (S.timer.mode === "break" ? Date.now() - S.timer.since : 0); }
@@ -197,16 +199,17 @@ function timerLoop() {
   const T = S.timer, now = Date.now();
   if (T.pomo && T.pomo.phase === "work" && now >= T.pomo.end) {
     closeSegment(); T.mode = "break"; T.since = now; dayLog(todayISO()).breaks++;
-    T.pomo = { phase: "break", end: now + S.pomo.brk * 60000, len: S.pomo.brk * 60000 }; save(); if (tab === "timer" || tab === "today") render();
+    T.pomo = { phase: "break", end: now + S.pomo.brk * 60000, len: S.pomo.brk * 60000 }; save(); if (tab === "today") render();
   } else if (T.mode === "break" && ((T.pomo && now >= T.pomo.end) || (!T.pomo && T.breakEnd && now >= T.breakEnd))) {
     chime(); T.breakEnd = 0;
     if (T.pomo) { closeSegment(); T.mode = "idle"; T.pomo = null; }
-    save(); toast("Break's over. Back to it when you're ready."); if (tab === "timer" || tab === "today") render();
+    save(); toast("Break's over."); if (tab === "today") render();
   }
-  const c = $("#clock"); if (c) c.textContent = clockFmt(T.mode === "idle" ? 0 : now - T.since);
+  const c = $("#clock"); if (c) c.textContent = clockFmt(sessionMs());
+  const bc = $("#breakClock"); if (bc) bc.textContent = T.mode === "break" ? clockFmt(now - T.since).slice(3) : "";
   const st = $("#studied"); if (st) st.textContent = ownTime(todayStudied());
   const bk = $("#breaks"); if (bk) bk.textContent = ownTime(todayBreaks());
-  const pr = $("#pomoRing"); if (pr && T.pomo) { const left = Math.max(0, T.pomo.end - now); pr.setAttribute("stroke-dasharray", `${(left / T.pomo.len * 471).toFixed(1)} 471`); const pt = $("#pomoTime"); if (pt) pt.textContent = clockFmt(left).slice(3); }
+  const pr = $("#pomoRing"); if (pr && T.pomo) { const left = Math.max(0, T.pomo.end - now); pr.setAttribute("stroke-dasharray", `${(left / T.pomo.len * 163.4).toFixed(1)} 163.4`); const pt = $("#pomoTime"); if (pt) pt.textContent = clockFmt(left).slice(3); }
 }
 
 /* ---------------- streaks, badges ---------------- */
@@ -321,16 +324,16 @@ function ring(pct, size, stroke, col, label, inner) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--line)" stroke-width="${stroke}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${d.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="50%" dy=".35em" text-anchor="middle" font-size="${Math.round(size / 4.6)}" font-weight="800" fill="var(--ink)" font-family="Manrope">${inner == null ? pct + "%" : esc(inner)}</text></svg>`;
 }
 const bar = (pct, col) => `<div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%;background:${col || "var(--acc)"}"></span></div>`;
-const statusHtml = (f, target, cutoff) => !f ? `<span class="muted">Not in the plan yet</span>` : f <= target ? `<span class="ok">On track</span>` : f <= cutoff ? `<span class="warnc">A bit close</span>` : `<span class="warnc">Might need more time</span>`;
+const statusHtml = (f, target, cutoff) => !f ? `<span class="muted">Not in the plan yet</span>` : f <= target ? `<span class="ok">On track</span>` : f <= cutoff ? `<span class="warnc">A bit close</span>` : `<span class="warnc">Request an extension</span>`;
 const typeIcon = it => it.type === "read" ? "book" : it.type === "computer" ? "code" : it.finish ? "target" : "pen";
 
 /* ---------------- shell ---------------- */
-const TABS = [["today", "Today"], ["timer", "Timer"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
+const TABS = [["today", "Today"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
 let tab = "today";
 function renderSide() {
   $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "var(--ink)")}</span>Study</div>
     ${TABS.map(([k, l]) => `<button type="button" class="nav" data-tab="${k}" aria-current="${tab === k ? "page" : "false"}">${ic(k === "calendar" ? "calendar" : k, 18)}${l}</button>`).join("")}
-    <div class="mods"><div class="lbl">Modules</div>${MODS.map(m => { const p = modPct(m); return `<div style="display:flex;flex-direction:column;gap:6px"><div class="row small" style="justify-content:space-between"><strong>${m}</strong><span class="muted">${p}%</span></div>${bar(p, `var(--${m})`)}</div>`; }).join("")}</div>`;
+`;
   $$("#side [data-tab]").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
 }
 function go(t) { tab = t; render(); window.scrollTo(0, 0); }
@@ -338,7 +341,7 @@ function render() {
   document.documentElement.dataset.theme = S.night ? "night" : "light";
   $("#night").setAttribute("aria-pressed", S.night); $("#night").innerHTML = S.night ? `${ic("sun", 16)}Day mode` : `${ic("moon", 16)}Night mode`;
   renderSide();
-  ({ today: renderToday, timer: renderTimer, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
+  ({ today: renderToday, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
   timerLoop();
 }
 let toastT = 0;
@@ -364,7 +367,7 @@ function renderToday() {
   let html = `<div class="row" style="justify-content:space-between;align-items:flex-end">
       <div style="display:flex;flex-direction:column;gap:8px"><h1>${nice(T.date, { weekday: "long", day: "numeric", month: "long" })}</h1>
       <div class="chips">${T.module ? `<span class="chip ${T.module}">${T.module} day</span>` : `<span class="chip">${T.kind === "off" ? "Day off" : T.kind === "free" ? "Free day" : "All done"}</span>`}</div></div>
-      <div class="row"><button class="btn pri" id="t-timer">${ic(S.timer.mode === "study" ? "pause" : "play", 14)}${S.timer.mode === "study" ? "Stopwatch running" : "Start stopwatch"}</button></div></div>`;
+      </div>`;
   if (sunday) html += `<div class="banner" style="background:var(--sky)"><span><strong>It's Sunday.</strong> Your weekly review is ready.</span><button class="btn pri" data-go="review">See this week</button></div>`;
   html += `<div class="grid g4">
     <section class="tile" style="background:var(--lilac)">${ring(pct, 76, 9, "#B9A5EA", `Today ${pct}% done`)}<div class="big">${done} / ${tot}</div></section>
@@ -381,7 +384,7 @@ function renderToday() {
   const dk = T.dayKind || "normal";
   html += `<div class="grid g2"><section class="card">${list}
       <div class="row"><button class="btn line" id="t-next">Do the next one</button>${T.kind !== "work" && !T.entries.length ? `<button class="btn" id="t-anyway">Study anyway</button>` : ""}</div></section>
-    <div style="display:flex;flex-direction:column;gap:14px">${timerCard(true)}
+    <div style="display:flex;flex-direction:column;gap:14px">${timerCard()}
       <section class="card" style="background:var(--apricot)"><blockquote style="margin:0;font-size:20px;line-height:1.4;font-weight:700">“${esc(q.q)}”</blockquote><div class="small muted">${esc(q.s)}</div></section></div></div>`;
   // module rings + deadlines
   html += `<div class="grid g3">${MODS.map(m => { const n = nextTMA(m); const seg = n ? tmaSegment(m, n.tma) : []; const p2 = pctOf(seg); const f = n && fin[m + "|" + n.tma];
@@ -428,42 +431,29 @@ function bindToday() {
 }
 
 /* ---------------- Timer ---------------- */
-function timerCard(compact) {
-  const T = S.timer;
-  const label = T.pomo ? (T.pomo.phase === "work" ? "Pomodoro · focus" : "Pomodoro · break") : T.mode === "study" ? "Stopwatch · studying" : T.mode === "break" ? "Stopwatch · on a break" : "Stopwatch";
-  const btns = T.mode === "idle" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Start</button><button class="btn line" style="border-color:var(--ink)" data-tm="pomo">${ic("timer", 16)}Pomodoro</button>`
-    : T.mode === "study" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="stop">${ic("pause", 14)}Stop</button><button class="btn line" style="border-color:var(--ink)" data-tm="break">${ic("coffee", 16)}Take a break</button>`
-    : `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Back to work</button><button class="btn line" style="border-color:var(--ink)" data-tm="stop">Stop</button>`;
+function timerCard() {
+  const T = S.timer, running = T.mode === "study", hasTime = sessionMs() > 0;
+  const btns = T.mode === "break"
+    ? `<button class="btn" style="background:var(--card)" data-tm="study">${ic("play", 14)}Back to work</button>`
+    : running ? `<button class="btn" style="background:var(--card)" data-tm="stop">${ic("pause", 14)}Stop</button><button class="btn line" style="border-color:var(--ink)" data-tm="break">${ic("coffee", 16)}Break</button>`
+    : `<button class="btn" style="background:var(--card)" data-tm="study">${ic("play", 14)}Start</button><button class="btn line" style="border-color:var(--ink)" data-tm="pomo">${ic("timer", 16)}Pomodoro</button>${hasTime ? `<button class="btn line" style="border-color:var(--ink)" data-tm="reset">Reset</button>` : ""}`;
+  const pomo = T.pomo ? `<div class="row" style="gap:12px;flex-wrap:nowrap"><svg width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Pomodoro"><circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="7"/><circle id="pomoRing" cx="32" cy="32" r="26" fill="none" stroke="${T.pomo.phase === "work" ? "#B9A5EA" : "#E89AAE"}" stroke-width="7" stroke-linecap="round" stroke-dasharray="163.4 163.4" transform="rotate(-90 32 32)"/></svg><div><div class="small" style="font-weight:700">${T.pomo.phase === "work" ? "Pomodoro" : "Pomodoro break"}</div><div style="font-size:22px;font-weight:800" id="pomoTime"></div></div></div>` : "";
   return `<section class="card" style="background:var(--timerbg);color:var(--timerink)">
-    ${T.pomo ? `<div class="small" style="font-weight:700">${T.pomo.phase === "work" ? "Pomodoro" : "Pomodoro break"}</div>` : T.mode === "break" ? `<div class="small" style="font-weight:700">On a break</div>` : ""}
-    <div class="clock" id="clock" style="${compact ? "font-size:48px" : ""}">00:00:00</div>
+    ${pomo}
+    <div class="clock" id="clock" style="font-size:52px">00:00:00</div>
+    ${T.mode === "break" && !T.pomo ? `<div class="small" style="font-weight:700">On a break · <span id="breakClock"></span></div>` : ""}
     <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.6)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("book", 18)}<span id="studied">0m</span></div></div><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.6)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("coffee", 18)}<span id="breaks">0m</span></div></div></div>
     <div class="row">${btns}</div></section>`;
 }
 function bindTimerButtons() {
   $$("[data-tm]").forEach(b => b.addEventListener("click", () => {
     const k = b.dataset.tm; if (audioCtx == null) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* */ } }
-    if (k === "study") startStudy(); else if (k === "stop") stopTimer(); else if (k === "break") startBreak(); else if (k === "pomo") startPomodoro();
+    if (k === "study") startStudy(); else if (k === "reset") resetTimer(); else if (k === "stop") stopTimer(); else if (k === "break") startBreak(); else if (k === "pomo") startPomodoro();
   }));
 }
-function renderTimer() {
-  const T = S.timer, wk = weekDays();
-  const weekMs = wk.map(d => (S.daylog[d] ? S.daylog[d].study : 0) + (d === todayISO() && S.timer.mode === "study" ? Date.now() - S.timer.since : 0));
-  const maxMs = Math.max(1, ...weekMs);
-  $("#view").innerHTML = `<h1>Timer</h1>
-  <div class="grid g2">${timerCard(false)}
-    <section class="card"><h2>Pomodoro</h2>
-      <div class="row" style="gap:20px;flex-wrap:nowrap"><svg width="170" height="170" viewBox="0 0 170 170" role="img" aria-label="Pomodoro ring"><circle cx="85" cy="85" r="75" fill="none" stroke="var(--line)" stroke-width="12"/><circle id="pomoRing" cx="85" cy="85" r="75" fill="none" stroke="${T.pomo && T.pomo.phase === "break" ? "var(--warn)" : "var(--acc)"}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${T.pomo ? 471 : 0} 471" transform="rotate(-90 85 85)"/><text id="pomoTime" x="85" y="85" dy=".35em" text-anchor="middle" font-size="30" font-weight="800" fill="var(--ink)" font-family="Manrope">${T.pomo ? "" : String(S.pomo.work).padStart(2, "0") + ":00"}</text></svg>
-      <div style="display:flex;flex-direction:column;gap:10px"><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:90px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:90px"></label></div>
-        <div class="row">${T.pomo ? `<button class="btn" data-tm="stop">Stop</button>` : `<button class="btn acc" data-tm="pomo">${ic("play", 14, "currentColor")}Start Pomodoro</button>`}</div></div></div>
-      <label class="f">Stopwatch break chime after (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:110px"></label>
-    </section></div>
-  <section class="card"><div class="row" style="justify-content:space-between"><h2>Your study this week</h2></div>
-    <div style="display:flex;gap:10px;align-items:flex-end;height:180px">${wk.map((d, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end"><span class="small" style="font-weight:700">${weekMs[i] ? ownTime(weekMs[i]) : ""}</span><div style="width:100%;max-width:48px;height:${Math.max(4, weekMs[i] / maxMs * 120)}px;border-radius:12px;background:${d === todayISO() ? "var(--acc)" : "var(--sky)"}"></div><span class="small muted">${nice(d, { weekday: "short" })}</span></div>`).join("")}</div></section>`;
-  bindTimerButtons();
-  $("#p-work").addEventListener("change", e => { S.pomo.work = Math.max(5, Math.min(90, +e.target.value || 25)); save(); });
-  $("#p-brk").addEventListener("change", e => { S.pomo.brk = Math.max(1, Math.min(30, +e.target.value || 5)); save(); });
-  $("#p-bm").addEventListener("change", e => { S.timer.breakMin = Math.max(1, Math.min(60, +e.target.value || 10)); save(); });
+function weekChart() {
+  const wk = weekDays(), weekMs = wk.map(d => (S.daylog[d] ? S.daylog[d].study : 0) + (d === todayISO() && S.timer.mode === "study" ? Date.now() - S.timer.since : 0)), maxMs = Math.max(1, ...weekMs);
+  return `<section class="card"><h2>Your study this week</h2><div style="display:flex;gap:10px;align-items:flex-end;height:170px">${wk.map((d, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end"><span class="small" style="font-weight:700">${weekMs[i] ? ownTime(weekMs[i]) : ""}</span><div style="width:100%;max-width:48px;height:${Math.max(4, weekMs[i] / maxMs * 110)}px;border-radius:12px;background:${d === todayISO() ? "#B9A5EA" : "var(--sky)"}"></div><span class="small muted">${nice(d, { weekday: "short" })}</span></div>`).join("")}</div></section>`;
 }
 function weekDays(offset) { const t = P.addDays(todayISO(), (offset || 0) * 7); const wd = (P.fromISO(t).getDay() + 6) % 7; const mon = P.addDays(t, -wd); return Array.from({ length: 7 }, (_, i) => P.addDays(mon, i)); }
 
@@ -485,6 +475,7 @@ function renderProgress() {
     <section class="tile" style="background:var(--apricot)"><span style="width:50px;height:50px;border-radius:16px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("flame", 26, "var(--warn)")}</span><div><div class="small muted">Streak · best ${bestStreak()}</div><div class="big">${streak()} days</div></div></section>
     <section class="tile" style="background:var(--sky)"><span style="width:50px;height:50px;border-radius:16px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("check", 26, "var(--acc)", 3)}</span><div><div class="small muted">Ticked so far</div><div class="big">${S.log.length}</div><div class="small muted">items</div></div></section>
   </div>
+  ${weekChart()}
   <section class="card"><div class="row" style="justify-content:space-between"><h2>Study heatmap</h2><span class="small muted">Last ${weeks} weeks</span></div><div class="heat" style="grid-template-columns:repeat(${weeks},minmax(0,1fr))">${cells.join("")}</div>
     <div class="row small muted" style="justify-content:flex-end;gap:6px">Less <span style="width:12px;height:12px;border-radius:3px;background:var(--line)"></span><span style="width:12px;height:12px;border-radius:3px;background:var(--mint)"></span><span style="width:12px;height:12px;border-radius:3px;background:color-mix(in srgb, var(--acc) 55%, var(--mint))"></span><span style="width:12px;height:12px;border-radius:3px;background:var(--acc)"></span> More</div></section>
   ${MODS.map(m => {
@@ -576,42 +567,38 @@ function extForm(key, idx) {
 
 /* ---------------- Grades ---------------- */
 function scoreInput(key, label, extra) { const v = S.scores[key]; return `<label class="f">${esc(label)}<input class="in" type="number" min="0" max="100" inputmode="numeric" data-score="${esc(key)}" value="${v == null ? "" : v}" placeholder="–" style="width:100px" ${extra || ""}></label>`; }
+function gradeRow(key, label, need, okAt) {
+  const v = sc(key), skipped = S.skippedTMAs[key];
+  const res = skipped ? `<span class="muted">Skipped</span>` : v != null ? `<strong>${v}</strong> ${okAt != null ? (v >= okAt ? `<span class="ok">✓</span>` : `<span class="warnc">below ${okAt}</span>`) : ""}` : need;
+  return `<tr><td><strong>${esc(label)}</strong></td><td>${skipped ? "" : `<input class="in" type="number" min="0" max="100" inputmode="numeric" data-score="${esc(key)}" value="${v == null ? "" : v}" aria-label="${esc(label)} score" style="width:84px;padding:8px 10px">`}</td><td style="text-align:right">${res}</td></tr>`;
+}
 function renderGrades() {
   const wi = S.whatIf || (S.whatIf = { mst: 72, ema: 72, m248: 60 });
-  const mNeed = mstNeed(70), mNeedD = mstNeed(85);
+  const mNeed = mstNeed(70);
   const m348T = ["TMA 01", "TMA 02", "TMA 03", "TMA 04", "TMA 05", "TMA 06"], m248T = ["TMA 01", "TMA 02", "TMA 03", "TMA 04", "TMA 05"];
   const c348 = thirtyCount("M348", m348T), c248 = thirtyCount("M248", m248T);
-  const t6 = sc("M248|TMA 06"), exNeed = t6 == null ? 55 : Math.max(0, (55 - 0.2 * t6) / 0.8);
-  // predicted from what you've entered, with the what-if values filling the gaps
+  const left348 = m348T.filter(t => !S.skippedTMAs["M348|" + t] && sc("M348|" + t) == null).length, left248 = m248T.filter(t => sc("M248|" + t) == null).length;
+  const t6 = sc("M248|TMA 06"), ex = sc("M248|Exam");
+  const exNeed = t6 == null ? 55 : Math.max(0, (55 - 0.2 * t6) / 0.8), t6Need = ex == null ? 55 : Math.max(0, (55 - 0.8 * ex) / 0.2);
+  const reachable = (mNeed == null ? mstOS(0) >= 70 : mNeed <= 100) && (4 - c348) <= left348 && (4 - c248) <= left248 && (sc("M348|EMA") == null || sc("M348|EMA") >= 70) && exNeed <= 100;
+  const needTag = n => n > 100 ? `<span class="warnc">out of reach</span>` : `<strong>${Math.ceil(n)}+</strong>`;
   const predMST = mstOS(wi.mst), predEMA = sc("M348|EMA") == null ? wi.ema : sc("M348|EMA"), pred248 = m248OS(wi.m248, wi.m248);
   const res = classify(gradeOf(predMST), gradeOf(predEMA), gradeOf(pred248));
-  const clsCol = res.cls === "First" || res.cls === "2:1" ? "var(--acc)" : "var(--warn)";
-  const needTxt = (n, label) => n == null ? `<span class="ok">All ${label} entered</span>` : n > 100 ? `<span class="badc">Out of reach from TMAs alone</span>` : `<strong>${Math.ceil(n)}+</strong> on average`;
   $("#view").innerHTML = `<h1>Grades</h1>
-  <div class="grid g4">
-    <section class="tile" style="background:var(--lilac)">${ring(Math.max(0, Math.min(100, res.pts ? Math.round((1440 - res.pts) / (1440 - 360) * 100) : 0)), 80, 10, clsCol, "Predicted class", res.cls)}<div><div class="small muted">Predicted class</div><div class="big">${res.cls}</div><div class="small muted">${res.pts ? res.pts + " points (2:1 is 900 or less)" : ""}</div></div></section>
-    <section class="tile" style="background:var(--sky)"><div style="display:flex;flex-direction:column;gap:4px"><div class="small muted">MST374 · need 70+ overall</div><div class="big">${mNeed == null ? Math.round(mstOS(0)) : Math.ceil(Math.min(100, mNeed)) + "+"}</div><div class="small muted">${mNeed == null ? "Final score" : "average on the TMAs left"}</div></div></section>
-    <section class="tile" style="background:var(--butter)"><div style="display:flex;flex-direction:column;gap:4px"><div class="small muted">M348 · EMA is 100%</div><div class="big">70+</div><div class="small muted">on the EMA · TMAs at 30+: ${c348} of 4</div></div></section>
-    <section class="tile" style="background:var(--apricot)"><div style="display:flex;flex-direction:column;gap:4px"><div class="small muted">M248 · need 55+ overall</div><div class="big">${Math.ceil(exNeed)}+</div><div class="small muted">on the exam${t6 == null ? " (and TMA 06)" : ""} · TMAs at 30+: ${c248} of 4</div></div></section>
+  <section class="tile" style="background:${reachable ? "var(--sage)" : "var(--apricot)"}"><span style="width:56px;height:56px;border-radius:18px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("grades", 28)}</span><div class="big">${reachable ? "On course for a 2:1" : "A 2:1 needs a rethink"}</div></section>
+  <div class="grid g3">
+    <section class="card"><span class="chip MST374" style="align-self:flex-start">MST374</span><div class="tbox"><table><tbody>${["TMA 01", "TMA 02", "TMA 03", "TMA 04"].map(t => gradeRow("MST374|" + t, t, mNeed == null ? "" : needTag(mNeed))).join("")}</tbody></table></div></section>
+    <section class="card"><span class="chip M348" style="align-self:flex-start">M348</span><div class="tbox"><table><tbody>${m348T.map(t => gradeRow("M348|" + t, t, c348 >= 4 ? `<span class="muted">optional</span>` : "<strong>30+</strong>", 30)).join("")}${gradeRow("M348|EMA", "EMA", "<strong>70+</strong>", 70)}</tbody></table></div><div class="small">${c348 >= 4 ? `<span class="ok">4 TMAs at 30+ ✓</span>` : `${c348} of 4 TMAs at 30+`}</div></section>
+    <section class="card"><span class="chip M248" style="align-self:flex-start">M248</span><div class="tbox"><table><tbody>${m248T.map(t => gradeRow("M248|" + t, t, c248 >= 4 ? `<span class="muted">optional</span>` : "<strong>30+</strong>", 30)).join("")}${gradeRow("M248|TMA 06", "TMA 06", needTag(t6Need))}${gradeRow("M248|Exam", "Exam", needTag(exNeed))}</tbody></table></div><div class="small">${c248 >= 4 ? `<span class="ok">4 TMAs at 30+ ✓</span>` : `${c248} of 4 TMAs at 30+`}</div></section>
   </div>
-  <section class="card"><div class="row" style="justify-content:space-between"><div class="row"><span class="chip MST374">MST374</span><h2>Your TMAs are your whole result</h2></div><span class="small muted">TMA 01 15% · TMA 02 25% · TMA 03 30% · TMA 04 30%</span></div>
-    <div class="row">${["TMA 01", "TMA 02", "TMA 03", "TMA 04"].map(t => scoreInput("MST374|" + t, t)).join("")}</div>
-    <div class="small">For grade 2 (70+): ${needTxt(mNeed, "scores")} on what's left. For a distinction (85+): ${needTxt(mNeedD, "scores")}.</div></section>
-  <section class="card"><div class="row" style="justify-content:space-between"><div class="row"><span class="chip M348">M348</span><h2>TMAs count 0%, EMA counts 100%</h2></div><span class="small muted">Need 30+ on four of the six TMAs</span></div>
-    <div class="row">${m348T.map(t => scoreInput("M348|" + t, t + (S.skippedTMAs["M348|" + t] ? " (skipped)" : ""))).join("")}${scoreInput("M348|EMA", "EMA")}</div>
-    <div class="small">${c348 >= 4 ? `<span class="ok">TMA rule met.</span>` : `You need <strong>${4 - c348} more</strong> TMA${4 - c348 === 1 ? "" : "s"} at 30+ (${m348T.filter(t => !S.skippedTMAs["M348|" + t] && sc("M348|" + t) == null).length} left to submit).`} For Route 1 you need <strong>70+ on the EMA</strong>.</div></section>
-  <section class="card"><div class="row" style="justify-content:space-between"><div class="row"><span class="chip M248">M248</span><h2>TMA 06 20%, exam 80%</h2></div><span class="small muted">Need 30+ on four of TMAs 01 to 05</span></div>
-    <div class="row">${m248T.map(t => scoreInput("M248|" + t, t)).join("")}${scoreInput("M248|TMA 06", "TMA 06")}${scoreInput("M248|Exam", "Exam")}</div>
-    <div class="small">${c248 >= 4 ? `<span class="ok">TMA rule met.</span>` : `You need <strong>${4 - c248} more</strong> of TMAs 01 to 05 at 30+.`} For Route 1 you need 55+ overall: ${t6 == null ? "about <strong>55+ on both TMA 06 and the exam</strong>" : `<strong>${Math.ceil(exNeed)}+ on the exam</strong>`}.</div></section>
-  <section class="card"><h2>What if?</h2>
-    ${[["mst", "MST374 TMAs not yet marked"], ["ema", "M348 EMA"], ["m248", "M248 TMA 06 and exam"]].map(([k, l]) => `<label class="f">${l}: <span style="color:var(--ink);font-size:16px" id="wv-${k}">${wi[k]}</span><input type="range" min="40" max="100" value="${wi[k]}" data-wi="${k}"></label>`).join("")}
+  <details class="card"><summary style="cursor:pointer;font-weight:700">Show the maths</summary>
+    ${[["mst", "MST374 TMAs not marked yet"], ["ema", "M348 EMA"], ["m248", "M248 TMA 06 and exam"]].map(([k, l]) => `<label class="f">${l}: <span style="color:var(--ink);font-size:16px" id="wv-${k}">${wi[k]}</span><input type="range" min="40" max="100" value="${wi[k]}" data-wi="${k}"></label>`).join("")}
     <div class="tbox"><table><thead><tr><th>Module</th><th>Level</th><th>Credits</th><th>Grade</th><th>Points</th></tr></thead><tbody>
       ${FIXED.map(m => `<tr><td>${m.code}</td><td>${m.level}</td><td>${m.credits}</td><td>${GNAME[m.grade]}</td><td>${m.credits * m.grade * (m.level === 3 ? 2 : 1)}</td></tr>`).join("")}
-      ${[["MST374", 3, predMST], ["M348", 3, predEMA], ["M248", 2, pred248]].map(([c, l, s]) => { const g = gradeOf(s); return `<tr><td><strong>${c}</strong></td><td>${l}</td><td>30</td><td>${g ? GNAME[g] : "Fail"} <span class="muted small">(${Math.round(s)})</span></td><td>${g ? 30 * g * (l === 3 ? 2 : 1) : "–"}</td></tr>`; }).join("")}
-      <tr><td colspan="4"><strong>Total</strong> (First ≤ 630, 2:1 ≤ 900, 2:2 ≤ 1170)</td><td><strong>${res.pts || "–"}</strong></td></tr></tbody></table></div>
-</section>`;
+      ${[["MST374", 3, predMST], ["M348", 3, predEMA], ["M248", 2, pred248]].map(([c, l, x]) => { const g = gradeOf(x); return `<tr><td><strong>${c}</strong></td><td>${l}</td><td>30</td><td>${g ? GNAME[g] : "Fail"} <span class="muted small">(${Math.round(x)})</span></td><td>${g ? 30 * g * (l === 3 ? 2 : 1) : "–"}</td></tr>`; }).join("")}
+      <tr><td colspan="4"><strong>${res.cls}</strong> (First ≤ 630, 2:1 ≤ 900, 2:2 ≤ 1170)</td><td><strong>${res.pts || "–"}</strong></td></tr></tbody></table></div></details>`;
   $$("[data-score]").forEach(i => i.addEventListener("change", () => { const v = i.value.trim(); if (v === "") delete S.scores[i.dataset.score]; else S.scores[i.dataset.score] = Math.max(0, Math.min(100, +v)); S.today = null; invalidate(); save(); renderGrades(); }));
-  $$("[data-wi]").forEach(r => { r.addEventListener("input", () => { $("#wv-" + r.dataset.wi).textContent = r.value; }); r.addEventListener("change", () => { S.whatIf[r.dataset.wi] = +r.value; save(); renderGrades(); }); });
+  $$("[data-wi]").forEach(r => { r.addEventListener("input", () => { $("#wv-" + r.dataset.wi).textContent = r.value; }); r.addEventListener("change", () => { S.whatIf[r.dataset.wi] = +r.value; save(); renderGrades(); const d = $("details"); if (d) d.open = true; }); });
 }
 
 /* ---------------- Ask the planner (AI) ---------------- */
@@ -801,7 +788,7 @@ function renderReview() {
   const perMod = MODS.map(m => [m, ticks.filter(x => x.m === m).length]);
   const fut = futurePlan(), fin = finishDates(fut);
   const nextWeek = nxt.map(d => fut.find(x => x.date === d) || { date: d });
-  const tmaStatus = deadlines().filter(d => !submitted(d.module + "|" + d.tma) && !S.skippedTMAs[d.module + "|" + d.tma]).slice(0, 5).map(d => { const f = fin[d.module + "|" + d.tma]; return { d, s: !f ? ["muted", "Not in the plan yet"] : f <= d.target ? ["ok", "On track"] : f <= d.cutoff ? ["warnc", "A bit close"] : ["warnc", "Might need more time"] }; });
+  const tmaStatus = deadlines().filter(d => !submitted(d.module + "|" + d.tma) && !S.skippedTMAs[d.module + "|" + d.tma]).slice(0, 5).map(d => { const f = fin[d.module + "|" + d.tma]; return { d, s: !f ? ["muted", "Not in the plan yet"] : f <= d.target ? ["ok", "On track"] : f <= d.cutoff ? ["warnc", "A bit close"] : ["warnc", "Request an extension"] }; });
   const maxT = Math.max(1, ...wk.map(d => S.log.filter(x => x.d === d).length));
   $("#view").innerHTML = `<h1>Weekly review</h1><div class="muted">${nice(wk[0], { day: "numeric", month: "long" })} to ${nice(wk[6], { day: "numeric", month: "long" })}</div>
   <div class="grid g4">
@@ -834,6 +821,9 @@ function renderSettings() {
     <label class="f">Key<input class="in" type="password" id="s-key" value="${esc(apiKey())}" placeholder="sk-ant-…" autocomplete="off"></label>
     <label class="f">Model<input class="in" id="s-model" value="${esc(S.model || "claude-sonnet-5-5")}"></label>
     <div class="row"><button class="btn pri" id="s-savekey">Save</button>${apiKey() ? `<button class="btn line" id="s-delkey">Remove key</button>` : ""}</div></section>
+  <section class="card"><h2>Location</h2><div class="small">${esc((S.loc || {}).name || "Madinah")}</div>
+    <div class="row"><label class="f">Town or city<input class="in" id="s-loc" placeholder="e.g. Bradford" style="width:220px"></label><button class="btn" id="s-locgo">Set</button><button class="btn line" id="s-locme">Use my location</button></div></section>
+  <section class="card"><h2>Pomodoro</h2><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:100px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:100px"></label><label class="f">Stopwatch break chime (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:100px"></label></div></section>
   <section class="card"><h2>Study days</h2>
     <div class="row"><label class="f">From<input class="in" type="date" id="s-pf" value="${per.from}"></label><label class="f">To<input class="in" type="date" id="s-pt" value="${per.to}"></label>
     <label class="f">Hours each study day<input class="in" type="number" min="1" max="12" step="0.5" id="s-ph" value="${per.mins / 60}" style="width:110px"></label></div>
@@ -847,6 +837,18 @@ function renderSettings() {
     <div class="row"><button class="btn pri" id="s-backup">Back up now</button><label class="btn" for="s-restore">Restore a backup</label><input type="file" id="s-restore" accept=".json,application/json" class="sr"></div></section>
   <section class="card"><h2>Start again</h2><div class="row"><button class="btn line" id="s-reset" style="color:var(--bad)">Clear everything</button></div></section>`;
   renderPlanner();
+  $("#p-work").addEventListener("change", e => { S.pomo.work = Math.max(5, Math.min(90, +e.target.value || 25)); save(); });
+  $("#p-brk").addEventListener("change", e => { S.pomo.brk = Math.max(1, Math.min(30, +e.target.value || 5)); save(); });
+  $("#p-bm").addEventListener("change", e => { S.timer.breakMin = Math.max(1, Math.min(60, +e.target.value || 10)); save(); });
+  $("#s-locgo").addEventListener("click", async () => {
+    const q = $("#s-loc").value.trim(); if (!q) return;
+    try { const r = await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + encodeURIComponent(q)); const j = await r.json(); const g = j.results && j.results[0];
+      if (!g) { toast("Couldn't find that place."); return; } S.loc = { name: g.name + (g.country ? ", " + g.country : ""), lat: g.latitude, lon: g.longitude }; save(); weather(true); renderSettings(); toast("Location set."); } catch (e) { toast("Needs internet."); }
+  });
+  $("#s-locme").addEventListener("click", () => {
+    if (!navigator.geolocation) { toast("Location isn't available here."); return; }
+    navigator.geolocation.getCurrentPosition(p => { S.loc = { name: "My location", lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3) }; save(); weather(true); renderSettings(); toast("Location set."); }, () => toast("Couldn't get your location."));
+  });
   $("#s-savekey").addEventListener("click", () => { try { localStorage.setItem(KEYKEY, $("#s-key").value.trim()); } catch (e) { /* */ } S.model = $("#s-model").value.trim() || "claude-sonnet-5-5"; save(); toast("Saved."); renderSettings(); });
   const dk = $("#s-delkey"); if (dk) dk.addEventListener("click", () => { try { localStorage.removeItem(KEYKEY); } catch (e) { /* */ } toast("Key removed."); renderSettings(); });
   $("#s-addoff").addEventListener("click", () => { const a = $("#s-sf").value, b = $("#s-st").value || a; if (!a) return; const set = new Set(st.skipDates || []); for (let d = a, g = 0; d <= b && g < 200; d = P.addDays(d, 1), g++) set.add(d); st.skipDates = Array.from(set); S.today = null; invalidate(); save(); renderSettings(); toast("Days off added."); });
@@ -905,19 +907,96 @@ function setupSearch() {
   q.addEventListener("keydown", ev => { if (ev.key === "Escape") { out.hidden = true; q.blur(); } });
 }
 
-/* ---------------- weather chip (Madinah) ---------------- */
-async function weather() {
+/* ---------------- weather background ---------------- */
+let WX = null;
+function wxKind(code, temp, isDay) {
+  if (code >= 95) return "storm";
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "rain";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+  if (code === 45 || code === 48) return "fog";
+  if (code >= 2 && code <= 3) return "cloud";
+  if (isDay && temp >= 35) return "hot";
+  return "clear";
+}
+const WX_LABEL = { storm: "thunder", rain: "rain", snow: "snow", fog: "fog", cloud: "cloudy", hot: "hot", clear: "clear" };
+function phaseOf(now, rise, set) {
+  if (!rise || !set) return "day";
+  const m = 45 * 60000;
+  if (now < rise - m || now > set + m) return "night";
+  if (Math.abs(now - rise) <= m) return "dawn";
+  if (Math.abs(now - set) <= m) return "dusk";
+  return "day";
+}
+const SKY = {
+  light: {
+    clear: { day: ["#FFF7E8", "#F7F4EF", "#FDEBD8"], dawn: ["#FDE1CC", "#F8DCE3", "#E7DFF7"], dusk: ["#FCD9C5", "#F6D3DE", "#E1D8F4"], night: ["#DEE4F4", "#E7DFF7", "#F1EEF7"] },
+    hot: { day: ["#FFE4CF", "#FFF1E3", "#FDE9D2"] },
+    cloud: { day: ["#EAEEF3", "#F3F2EF", "#EDEFF2"], night: ["#DCE1EC", "#E6E4EE", "#EEEDF2"] },
+    fog: { day: ["#F2EFEA", "#ECE8E2", "#F4F2EE"], night: ["#E2E1E6", "#EAE8EC", "#EFEEF1"] },
+    rain: { day: ["#DCE8F3", "#E8EEF4", "#E3ECF5"], night: ["#D4DDEB", "#DFE4EE", "#E6EAF1"] },
+    storm: { day: ["#D6DDE7", "#E2E6EC", "#DCE2EA"], night: ["#CDD4E1", "#D9DEE8", "#E0E4EC"] },
+    snow: { day: ["#EEF3F8", "#F6F8FA", "#EEF2F7"] }
+  },
+  night: {
+    clear: { day: ["#24232B", "#1D1C22", "#2A2630"], night: ["#161A2A", "#1B1A24", "#221E2E"] },
+    rain: { day: ["#1D2532", "#1B1F28", "#212835"] }, storm: { day: ["#1A202B", "#171B23", "#1E2430"] },
+    cloud: { day: ["#22252C", "#1D1F25", "#24272E"] }, fog: { day: ["#25252A", "#1F1F24", "#29292E"] }
+  }
+};
+function skyColors(kind, phase) {
+  const set = SKY[S.night ? "night" : "light"], k = set[kind] || set.clear;
+  return k[phase] || k.day || set.clear.day;
+}
+let particles = [], flash = 0, rafId = 0;
+function applySky() {
+  const kind = WX ? WX.kind : "clear", phase = WX ? WX.phase : "day";
+  const c = skyColors(kind, phase);
+  document.body.style.background = `linear-gradient(160deg, ${c[0]} 0%, ${c[1]} 50%, ${c[2]} 100%) fixed`;
+  document.documentElement.style.setProperty("--bg", c[1]);
+  const cv = $("#sky"); if (!cv) return;
+  const W = cv.width = innerWidth, H = cv.height = innerHeight;
+  const n = kind === "rain" ? 110 : kind === "storm" ? 150 : kind === "snow" ? 70 : kind === "cloud" ? 6 : kind === "fog" ? 5 : (phase === "night" ? 60 : 0);
+  particles = Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random(), v: Math.random() }));
+  cancelAnimationFrame(rafId);
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const ctx = cv.getContext("2d");
+  const draw = () => {
+    ctx.clearRect(0, 0, W, H);
+    const dark = S.night;
+    for (const p of particles) {
+      if (kind === "rain" || kind === "storm") { ctx.strokeStyle = dark ? "rgba(170,190,220,.35)" : "rgba(110,140,185,.30)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 3, p.y + 14 + p.s * 8); ctx.stroke(); if (!reduce) { p.y += 7 + p.v * 6; p.x -= 1.2; if (p.y > H) { p.y = -20; p.x = Math.random() * (W + 40); } } }
+      else if (kind === "snow") { ctx.fillStyle = dark ? "rgba(230,235,245,.6)" : "rgba(150,165,190,.45)"; ctx.beginPath(); ctx.arc(p.x, p.y, 1.5 + p.s * 2, 0, 7); ctx.fill(); if (!reduce) { p.y += .6 + p.v; p.x += Math.sin(p.y / 40) * .4; if (p.y > H) p.y = -5; } }
+      else if (kind === "cloud" || kind === "fog") { const r = (kind === "fog" ? 380 : 180) + p.s * 140; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r); const col = dark ? "255,255,255" : "255,255,255"; g.addColorStop(0, `rgba(${col},${kind === "fog" ? (dark ? .05 : .55) : (dark ? .04 : .6)})`); g.addColorStop(1, `rgba(${col},0)`); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill(); if (!reduce) { p.x += .12 + p.v * .15; if (p.x - r > W) p.x = -r; } }
+      else { const tw = reduce ? .6 : .4 + .4 * Math.sin(Date.now() / 900 + p.s * 10); ctx.fillStyle = dark ? `rgba(240,240,255,${tw})` : `rgba(130,135,180,${tw * .7})`; ctx.beginPath(); ctx.arc(p.x, p.y * .7, .8 + p.s * 1.2, 0, 7); ctx.fill(); }
+    }
+    if (kind === "storm" && !reduce) { if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash * (dark ? .12 : .35)})`; ctx.fillRect(0, 0, W, H); flash -= .04; } else if (Math.random() < .002) flash = 1; }
+    if (kind === "clear" && phase !== "night") { const g = ctx.createRadialGradient(W * .85, H * .08, 0, W * .85, H * .08, Math.max(W, H) * .5); g.addColorStop(0, dark ? "rgba(255,220,170,.06)" : "rgba(255,226,180,.55)"); g.addColorStop(1, "rgba(255,226,180,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+    if (!reduce && particles.length) rafId = requestAnimationFrame(draw);
+  };
+  draw();
+}
+async function weather(force) {
+  const loc = S.loc || { name: "Madinah", lat: 24.4672, lon: 39.6111 };
+  if (!force && S.wx && S.wx.key === loc.lat + "," + loc.lon && Date.now() - S.wx.t < 30 * 60000) { useWx(S.wx.d, loc); return; }
   try {
-    const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=24.4672&longitude=39.6111&current=temperature_2m,weather_code&timezone=auto");
-    const j = await r.json(); const c = j.current; const code = c.weather_code;
-    const lab = code === 0 ? "clear" : code <= 3 ? "partly cloudy" : code <= 48 ? "foggy" : code <= 67 ? "rain" : code <= 77 ? "snow" : code <= 82 ? "showers" : "storms";
-    const w = $("#wx"); w.innerHTML = `${ic("sun", 14, "var(--warn)")} Madinah · ${Math.round(c.temperature_2m)}° · ${lab}`; w.style.display = "inline-flex"; w.style.gap = "6px"; w.style.alignItems = "center"; w.hidden = false;
-  } catch (e) { /* offline */ }
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&timezone=auto&forecast_days=1`);
+    const d = await r.json(); S.wx = { key: loc.lat + "," + loc.lon, t: Date.now(), d }; save(); useWx(d, loc);
+  } catch (e) { if (S.wx) useWx(S.wx.d, loc); else applySky(); }
+}
+function useWx(d, loc) {
+  const c = d.current, off = (d.utc_offset_seconds || 0) * 1000;
+  const toMs = s => s ? Date.parse(s + ":00Z") - off : null; // local time strings → real time
+  const now = Date.now(), rise = toMs(d.daily && d.daily.sunrise && d.daily.sunrise[0]), set = toMs(d.daily && d.daily.sunset && d.daily.sunset[0]);
+  WX = { kind: wxKind(c.weather_code, c.temperature_2m, c.is_day), phase: phaseOf(now, rise, set), temp: Math.round(c.temperature_2m) };
+  const w = $("#wx"); w.innerHTML = `${ic(WX.kind === "rain" || WX.kind === "storm" ? "coffee" : WX.phase === "night" ? "moon" : "sun", 14)} ${esc((loc.name || "").split(",")[0])} · ${WX.temp}° · ${WX_LABEL[WX.kind]}`; w.style.display = "inline-flex"; w.style.gap = "6px"; w.style.alignItems = "center"; w.hidden = false;
+  applySky();
 }
 
 /* ---------------- start ---------------- */
 load(); applyPreDone(); rebuildItems();
-$("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); });
+$("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); applySky(); });
+addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(applySky, 200); });
+setInterval(() => weather(), 15 * 60000);
 setupSearch();
 initFolder().then(render);
 render();

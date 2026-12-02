@@ -25,7 +25,7 @@
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Manrope,system-ui,sans-serif;font-size:15px;line-height:1.45}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font-family:Manrope,system-ui,sans-serif;font-size:15px;line-height:1.45}
 button,input,select,textarea{font:inherit;color:inherit}
 a{color:var(--acc)}
 h1,h2,h3{margin:0;line-height:1.15}
@@ -123,7 +123,8 @@ th{font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;le
 </style>
 </head>
 <body>
-<div class="shell">
+<canvas id="sky" aria-hidden="true" style="position:fixed;inset:0;z-index:0;pointer-events:none"></canvas>
+<div class="shell" style="position:relative;z-index:1">
   <nav class="side" aria-label="Main" id="side"></nav>
   <main>
     <div class="topbar">
@@ -148,8 +149,8 @@ th{font-size:12px;color:var(--muted);font-weight:700;text-transform:uppercase;le
   </div>
 </div>
 <div class="toast" id="toast" hidden role="status"></div>
-<script src="data.js?v=3"></script>
-<script src="scheduler.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="data.js?v=4"></script>
+<script src="scheduler.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
