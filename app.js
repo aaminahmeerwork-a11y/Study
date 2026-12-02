@@ -338,7 +338,7 @@ function renderSide() {
 }
 function go(t) { tab = t; render(); window.scrollTo(0, 0); }
 function render() {
-  document.documentElement.dataset.theme = S.night ? "night" : "light";
+  document.documentElement.dataset.theme = S.night ? "night" : "light"; applyTexture();
   $("#night").setAttribute("aria-pressed", S.night); $("#night").innerHTML = S.night ? `${ic("sun", 16)}Day mode` : `${ic("moon", 16)}Night mode`;
   renderSide();
   ({ today: renderToday, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, quotes: renderQuotes, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
@@ -347,7 +347,16 @@ function render() {
 let toastT = 0;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
 const allQuotes = () => PLAN.quotes.filter(q => !/Qur'an|Bukhari|Muslim/.test(q.s)).concat(S.quotes || []).filter(q => !(S.quoteHidden || []).includes(q.q));
-const quoteFor = iso => { const Q = allQuotes(); return Q.length ? Q[Math.abs(P.daysBetween("2026-01-01", iso)) % Q.length] : { q: "", s: "" }; };
+let sessionQuote = null;
+const quoteFor = () => {
+  const Q = allQuotes(); if (!Q.length) return { q: "", s: "" };
+  if (sessionQuote && Q.some(x => x.q === sessionQuote.q)) return sessionQuote;
+  let last = null; try { last = localStorage.getItem("study.lastQuote"); } catch (e) {}
+  const pool = Q.length > 1 ? Q.filter(x => x.q !== last) : Q;
+  sessionQuote = pool[Math.floor(Math.random() * pool.length)];
+  try { localStorage.setItem("study.lastQuote", sessionQuote.q); } catch (e) {}
+  return sessionQuote;
+};
 
 /* ---------------- Today ---------------- */
 function renderToday() {
@@ -843,6 +852,33 @@ function renderBadges() {
 }
 
 /* ---------------- Settings ---------------- */
+
+// ---------- background textures ----------
+const TEXTURES = [["plain","Plain"],["notebook","Notebook"],["graph","Graph paper"],["dots","Dot grid"],["maths","Maths"],["geometry","Geometry"],["stars","Constellations"],["paper","Paper"],["pencil","Pencil"],["sticky","Sticky notes"]];
+function texCSS(name, small) {
+  const night = S.night, big = ["maths", "geometry", "stars", "sticky"].includes(name);
+  const c = night ? `rgba(245,242,237,${small ? .3 : .16})` : `rgba(70,60,95,${small ? .3 : .16})`, c2 = night ? `rgba(245,242,237,${small ? .45 : .28})` : `rgba(70,60,95,${small ? .42 : .26})`;
+  const k = small ? (name === "maths" ? .45 : big ? .3 : .6) : 1;
+  const u = (w, h, body) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w * k}' height='${h * k}' viewBox='0 0 ${w} ${h}'>${body}</svg>`)}")`;
+  switch (name) {
+    case "notebook": return { image: `linear-gradient(to right,transparent ${70 * k}px,${night ? "rgba(248,180,200,.25)" : "rgba(230,130,160,.35)"} ${70 * k}px,${night ? "rgba(248,180,200,.25)" : "rgba(230,130,160,.35)"} ${72 * k}px,transparent ${72 * k}px),${u(10, 30, `<line x1='0' y1='29.5' x2='10' y2='29.5' stroke='${c2}' stroke-width='1'/>`)}`, repeat: "no-repeat,repeat" };
+    case "graph": return { image: u(100, 100, [0, 20, 40, 60, 80].map(x => `<line x1='${x + .5}' y1='0' x2='${x + .5}' y2='100' stroke='${x ? c : c2}' stroke-width='1'/><line x1='0' y1='${x + .5}' x2='100' y2='${x + .5}' stroke='${x ? c : c2}' stroke-width='1'/>`).join("")) };
+    case "dots": return { image: u(24, 24, `<circle cx='12' cy='12' r='1.5' fill='${c2}'/>`) };
+    case "maths": { const sy = [["π", 20, 40, -8], ["∑", 120, 30, 6], ["√x", 190, 95, -4], ["∫", 60, 130, 10], ["x²", 150, 175, -6], ["θ", 230, 200, 8], ["∞", 30, 225, 0], ["Δ", 210, 20, -10], ["dy/dx", 90, 210, 4], ["e", 250, 130, 0]];
+      return { image: u(280, 250, sy.map(([t, x, y, r]) => `<text x='${x}' y='${y}' transform='rotate(${r} ${x} ${y})' font-family='Georgia,serif' font-size='22' fill='${c2}'>${t}</text>`).join("")) }; }
+    case "geometry": return { image: u(240, 220, `<g fill='none' stroke='${c2}' stroke-width='1.5'><path d='M30 60 L60 15 L90 60 Z'/><circle cx='170' cy='45' r='20'/><rect x='120' y='130' width='34' height='34' transform='rotate(15 137 147)'/><path d='M20 170 L70 170 L20 130 Z'/><circle cx='210' cy='180' r='10'/><path d='M190 110 l18 -10 l18 10 l0 20 l-18 10 l-18 -10 Z'/></g>`) };
+    case "stars": return { image: u(260, 240, `<g stroke='${c}' stroke-width='1' fill='none'><polyline points='30,40 70,25 110,55 95,95'/><polyline points='160,150 200,130 235,165 210,200 170,190'/><polyline points='40,180 75,160 90,205'/></g><g fill='${c2}'>${[[30,40],[70,25],[110,55],[95,95],[160,150],[200,130],[235,165],[210,200],[170,190],[40,180],[75,160],[90,205],[180,40],[140,100],[240,60],[20,120]].map(([x, y], i) => `<circle cx='${x}' cy='${y}' r='${i > 11 ? 1.2 : 2.2}'/>`).join("")}</g>`) };
+    case "paper": return { image: u(200, 200, `<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 ${night ? 1 : .3} 0 0 0 0 ${night ? 1 : .25} 0 0 0 0 ${night ? 1 : .35} 0 0 0 ${night ? .10 : .13} 0'/></filter><rect width='200' height='200' filter='url(%23n)'/>`.replace("%23", "#")) };
+    case "pencil": return { image: u(16, 16, `<path d='M-4 4 L4 -4 M0 16 L16 0 M12 20 L20 12' stroke='${c}' stroke-width='1.2'/>`) };
+    case "sticky": { const a = night ? .22 : .55; const f = ["250,237,192", "248,220,227", "218,231,246", "217,238,223"];
+      return { image: u(300, 280, [[30, 30, -6, 0], [190, 60, 5, 1], [90, 170, 3, 2], [230, 200, -4, 3]].map(([x, y, r, i]) => `<rect x='${x}' y='${y}' width='54' height='54' rx='3' transform='rotate(${r} ${x + 27} ${y + 27})' fill='rgba(${f[i]},${a})'/>`).join("")) }; }
+    default: return { image: "none" };
+  }
+}
+function applyTexture() {
+  const el = $("#tex"); if (!el) return; const t = texCSS(S.texture || "plain");
+  el.style.backgroundImage = t.image; el.style.backgroundRepeat = t.repeat || "repeat";
+}
 function renderSettings() {
   const st = S.settings, f = factors();
   const per = (st.periods || [])[0] || { from: "2026-12-01", to: "2027-02-07", mins: 420 };
@@ -854,6 +890,7 @@ function renderSettings() {
     <div class="row"><button class="btn pri" id="s-savekey">Save</button>${apiKey() ? `<button class="btn line" id="s-delkey">Remove key</button>` : ""}</div></section>
   <section class="card"><h2>Location</h2><div class="small">${esc((S.loc || {}).name || "Madinah")}</div>
     <div class="row"><label class="f">Town or city<input class="in" id="s-loc" placeholder="e.g. Bradford" style="width:220px"></label><button class="btn" id="s-locgo">Set</button><button class="btn line" id="s-locme">Use my location</button></div></section>
+  <section class="card"><h2>Pattern</h2><div class="texgrid">${TEXTURES.map(([k, n]) => { const t = texCSS(k, true); return `<button class="texopt" data-tex="${k}" aria-pressed="${(S.texture || "plain") === k}"><span class="texsw" style="background-image:${t.image.replace(/"/g, "&quot;")};background-repeat:${t.repeat || "repeat"}"></span>${n}</button>`; }).join("")}</div></section>
   <section class="card"><h2>Pomodoro</h2><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:100px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:100px"></label><label class="f">Stopwatch break chime (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:100px"></label></div></section>
   <section class="card"><h2>Study days</h2>
     <div class="row"><label class="f">From<input class="in" type="date" id="s-pf" value="${per.from}"></label><label class="f">To<input class="in" type="date" id="s-pt" value="${per.to}"></label>
@@ -880,6 +917,7 @@ function renderSettings() {
     if (!navigator.geolocation) { toast("Location isn't available here."); return; }
     navigator.geolocation.getCurrentPosition(p => { S.loc = { name: "My location", lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3) }; save(); weather(true); renderSettings(); toast("Location set."); }, () => toast("Couldn't get your location."));
   });
+  $$("[data-tex]").forEach(b => b.addEventListener("click", () => { S.texture = b.dataset.tex; save(); applyTexture(); renderSettings(); }));
   $("#s-savekey").addEventListener("click", () => { try { localStorage.setItem(KEYKEY, $("#s-key").value.trim()); } catch (e) { /* */ } S.model = $("#s-model").value.trim() || "claude-sonnet-5-5"; save(); toast("Saved."); renderSettings(); });
   const dk = $("#s-delkey"); if (dk) dk.addEventListener("click", () => { try { localStorage.removeItem(KEYKEY); } catch (e) { /* */ } toast("Key removed."); renderSettings(); });
   $("#s-addoff").addEventListener("click", () => { const a = $("#s-sf").value, b = $("#s-st").value || a; if (!a) return; const set = new Set(st.skipDates || []); for (let d = a, g = 0; d <= b && g < 200; d = P.addDays(d, 1), g++) set.add(d); st.skipDates = Array.from(set); S.today = null; invalidate(); save(); renderSettings(); toast("Days off added."); });
