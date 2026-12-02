@@ -796,12 +796,18 @@ async function openEntry(e, idx, it0) {
   acts.push(`<button class="btn" id="m-close">Close</button>`);
   $("#m-actions").innerHTML = acts.join("");
   let body = "";
-  const refs = PLAN.refs.filter(r => r.module === it.module);
+  const nbM348 = it.module === "M348" && it.type === "computer";
+  let unitRead = null;
+  if (nbM348) { const ix = PLAN.items.findIndex(x => x.id === it.id); for (let j = ix - 1; j >= 0; j--) { const x = PLAN.items[j]; if (x.module === "M348" && x.type === "read" && x.file) { unitRead = x; break; } } }
+  const refs = nbM348 ? [] : PLAN.refs.filter(r => r.module === it.module);
   const checklist = it.finish ? (PLAN.checklists[it.module] || []) : [];
   if (checklist.length) body += `<div style="padding:18px;display:flex;flex-direction:column;gap:8px"><h3>Before you submit</h3>${checklist.map((c, i) => { const k = it.id + ":" + i; return `<label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-chk="${esc(k)}" ${S.checks[k] ? "checked" : ""} style="width:20px;height:20px;margin-top:2px"> <span>${esc(c)}</span></label>`; }).join("")}</div>`;
   if (it.type === "computer" && it.nb) body += `<div style="padding:18px 18px 0" class="small">Notebook: <strong>${esc(it.nb.split("/").pop())}</strong></div>`;
   if (refs.length) body += `<div class="row" style="padding:12px 18px"><span class="small muted">Look up:</span>${refs.map(r => `<button class="btn line" style="min-height:34px;padding:4px 12px" data-ref="${esc(r.file)}">${esc(r.title)}</button>`).join("")}</div>`;
-  if (it.file) {
+  if (nbM348) {
+    const nbUrl = it.nb ? "https://user.ocl.open.ac.uk/user/17599/notebooks/" + it.nb.split("/").map(encodeURIComponent).join("/") : "";
+    body += `<div style="padding:12px 18px 0" class="row">${unitRead ? (folderState === "ok" ? `<button class="btn pri" id="m-unit">${ic("book", 16)}Open the unit text</button>` : `<button class="btn pri" id="m-con">${folderState === "ask" ? "Allow access" : "Connect folder"}</button>`) : ""}<a class="btn" href="https://ocl.open.ac.uk/ui/#/launch/106" target="_blank" rel="noopener">Start Jupyter</a>${nbUrl ? `<a class="btn" href="${esc(nbUrl)}" target="_blank" rel="noopener">Open this notebook</a>` : ""}</div><div style="height:18px"></div>`;
+  } else if (it.file) {
     if (folderState === "ok") body += `<div style="padding:0 18px 18px" class="row"><button class="btn pri" id="m-pdf">${ic("book", 16)}Open the PDF</button></div>`;
     else body += `<div style="padding:18px" class="row"><button class="btn pri" id="m-con">${folderState === "ask" ? "Allow access" : "Connect folder"}</button></div>`;
   }
@@ -816,6 +822,7 @@ async function openEntry(e, idx, it0) {
   $$("[data-chk]").forEach(c => c.addEventListener("change", () => { S.checks[c.dataset.chk] = c.checked; save(); }));
   const page = e && it.type === "read" && e.pFrom && it.pdf_from ? it.pdf_from + (e.pFrom - it.p_from) : it.pdf_from || 1;
   const pb = $("#m-pdf"); if (pb) pb.addEventListener("click", async () => { const fh = await fileByPath(it.file); if (fh) openFile(fh, page); else toast("Couldn't find " + it.file + " in your folder."); });
+  const mu = $("#m-unit"); if (mu) mu.addEventListener("click", async () => { const fh = await fileByPath(unitRead.file); if (fh) openFile(fh, unitRead.pdf_to || unitRead.pdf_from || 1); else toast("Couldn't find " + unitRead.file + " in your folder."); });
   const mc = $("#m-con"); if (mc) mc.addEventListener("click", async () => { if (folderState === "ask") await reconnect(); else await connectFolder(); openEntry(e, idx, it0); });
   $$("[data-ref]").forEach(b => b.addEventListener("click", async () => { const fh = await fileByPath(b.dataset.ref); if (fh) openFile(fh); else toast(folderState === "ok" ? "Couldn't find that file." : "Connect your study folder first."); }));
 }
