@@ -328,11 +328,11 @@ const statusHtml = (f, target, cutoff) => !f ? `<span class="muted">Not in the p
 const typeIcon = it => it.type === "read" ? "book" : it.type === "computer" ? "code" : it.finish ? "target" : "pen";
 
 /* ---------------- shell ---------------- */
-const TABS = [["today", "Today"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
+const TABS = [["today", "Today"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["quotes", "Quotes"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
 let tab = "today";
 function renderSide() {
   $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "var(--ink)")}</span>Study</div>
-    ${TABS.map(([k, l]) => `<button type="button" class="nav" data-tab="${k}" aria-current="${tab === k ? "page" : "false"}">${ic(k === "calendar" ? "calendar" : k, 18)}${l}</button>`).join("")}
+    ${TABS.map(([k, l]) => `<button type="button" class="nav" data-tab="${k}" aria-current="${tab === k ? "page" : "false"}">${ic(k === "quotes" ? "spark" : k, 18)}${l}</button>`).join("")}
 `;
   $$("#side [data-tab]").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
 }
@@ -341,7 +341,7 @@ function render() {
   document.documentElement.dataset.theme = S.night ? "night" : "light";
   $("#night").setAttribute("aria-pressed", S.night); $("#night").innerHTML = S.night ? `${ic("sun", 16)}Day mode` : `${ic("moon", 16)}Night mode`;
   renderSide();
-  ({ today: renderToday, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
+  ({ today: renderToday, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, quotes: renderQuotes, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
   timerLoop();
 }
 let toastT = 0;
@@ -685,6 +685,17 @@ function renderPlanner(busy) {
   const ds = $("#pl-discard"); if (ds) ds.addEventListener("click", () => { pending = null; renderPlanner(); });
 }
 
+/* ---------------- Quotes page ---------------- */
+function renderQuotes() {
+  const Q = allQuotes(), tints = ["var(--lilac)", "var(--rose)", "var(--butter)", "var(--apricot)", "var(--sage)", "var(--sky)"];
+  $("#view").innerHTML = `<h1>Quotes</h1>
+  <div class="grid g3">${Q.map((q, i) => `<section class="card" style="background:${tints[i % tints.length]};gap:10px"><blockquote style="margin:0;font-size:18px;line-height:1.45;font-weight:700">“${esc(q.q)}”</blockquote><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small muted">${esc(q.s)}</span><button class="btn line" style="min-height:32px;padding:4px 10px;font-size:12px;border-color:rgba(0,0,0,.15)" data-qdel="${i}" aria-label="Remove this quote">Remove</button></div></section>`).join("")}</div>
+  <section class="card"><h2>Add quotes</h2><label class="sr" for="q-paste">Paste an email or text</label><textarea class="in" id="q-paste" rows="4" placeholder="Paste an email or any text with quotes"></textarea>
+    <div class="row"><button class="btn pri" id="q-find">Find quotes</button></div><div id="q-found"></div></section>`;
+  $("#q-find").addEventListener("click", findQuotes);
+  $$("[data-qdel]").forEach(b => b.addEventListener("click", () => { const q = allQuotes()[+b.dataset.qdel]; if (!q) return; if ((S.quotes || []).some(x => x.q === q.q)) S.quotes = S.quotes.filter(x => x.q !== q.q); else S.quoteHidden = (S.quoteHidden || []).concat(q.q); save(); renderQuotes(); toast("Quote removed."); }));
+}
+
 /* ---------------- quotes from pasted text ---------------- */
 async function findQuotes() {
   const text = $("#q-paste").value.trim(); if (!text) return;
@@ -699,7 +710,7 @@ async function findQuotes() {
     const found = (JSON.parse(m ? m[0] : raw).quotes || []).filter(q => q.q && !have.has(q.q.toLowerCase()));
     if (!found.length) { box.innerHTML = `<div class="muted">No new quotes found.</div>`; return; }
     box.innerHTML = `<ul class="items">${found.map((q, i) => `<li><input type="checkbox" checked data-qpick="${i}" style="width:20px;height:20px" aria-label="Keep this quote"><div class="item-main" style="cursor:default"><span class="item-title">“${esc(q.q)}”</span><span class="item-sub">${esc(q.s || "")}</span></div></li>`).join("")}</ul><div class="row" style="margin-top:10px"><button class="btn pri" id="q-add">Add</button></div>`;
-    $("#q-add").addEventListener("click", () => { const keep = $$("[data-qpick]").filter(c => c.checked).map(c => found[+c.dataset.qpick]); S.quotes = (S.quotes || []).concat(keep.map(q => ({ q: q.q.trim(), s: (q.s || "").trim() }))); save(); toast(`${keep.length} quote${keep.length === 1 ? "" : "s"} added.`); renderSettings(); });
+    $("#q-add").addEventListener("click", () => { const keep = $$("[data-qpick]").filter(c => c.checked).map(c => found[+c.dataset.qpick]); S.quotes = (S.quotes || []).concat(keep.map(q => ({ q: q.q.trim(), s: (q.s || "").trim() }))); save(); toast(`${keep.length} quote${keep.length === 1 ? "" : "s"} added.`); renderQuotes(); });
   } catch (e) { box.innerHTML = `<div class="warnc">Couldn't read that: ${esc(e.message)}</div>`; }
 }
 
@@ -841,11 +852,6 @@ function renderSettings() {
     <label class="f">Key<input class="in" type="password" id="s-key" value="${esc(apiKey())}" placeholder="sk-ant-…" autocomplete="off"></label>
     <label class="f">Model<input class="in" id="s-model" value="${esc(S.model || "claude-sonnet-5-5")}"></label>
     <div class="row"><button class="btn pri" id="s-savekey">Save</button>${apiKey() ? `<button class="btn line" id="s-delkey">Remove key</button>` : ""}</div></section>
-  <section class="card"><h2>Quotes</h2>
-    <label class="sr" for="q-paste">Paste an email or text</label><textarea class="in" id="q-paste" rows="4" placeholder="Paste an email or any text with quotes"></textarea>
-    <div class="row"><button class="btn pri" id="q-find">Find quotes</button></div>
-    <div id="q-found"></div>
-    <details><summary style="cursor:pointer;font-weight:700">Quote bank · ${allQuotes().length}</summary><ul class="items" style="margin-top:10px">${allQuotes().map((q, i) => `<li><div class="item-main" style="cursor:default"><span class="item-title">“${esc(q.q)}”</span><span class="item-sub">${esc(q.s)}</span></div><button class="btn line" style="min-height:34px;padding:4px 12px" data-qdel="${i}" aria-label="Remove this quote">Remove</button></li>`).join("")}</ul></details></section>
   <section class="card"><h2>Location</h2><div class="small">${esc((S.loc || {}).name || "Madinah")}</div>
     <div class="row"><label class="f">Town or city<input class="in" id="s-loc" placeholder="e.g. Bradford" style="width:220px"></label><button class="btn" id="s-locgo">Set</button><button class="btn line" id="s-locme">Use my location</button></div></section>
   <section class="card"><h2>Pomodoro</h2><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:100px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:100px"></label><label class="f">Stopwatch break chime (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:100px"></label></div></section>
@@ -862,8 +868,6 @@ function renderSettings() {
     <div class="row"><button class="btn pri" id="s-backup">Back up now</button><label class="btn" for="s-restore">Restore a backup</label><input type="file" id="s-restore" accept=".json,application/json" class="sr"></div></section>
   <section class="card"><h2>Start again</h2><div class="row"><button class="btn line" id="s-reset" style="color:var(--bad)">Clear everything</button></div></section>`;
   renderPlanner();
-  $("#q-find").addEventListener("click", findQuotes);
-  $$("[data-qdel]").forEach(b => b.addEventListener("click", () => { const q = allQuotes()[+b.dataset.qdel]; if (!q) return; if ((S.quotes || []).some(x => x.q === q.q)) S.quotes = S.quotes.filter(x => x.q !== q.q); else S.quoteHidden = (S.quoteHidden || []).concat(q.q); save(); renderSettings(); toast("Quote removed."); }));
   $("#p-work").addEventListener("change", e => { S.pomo.work = Math.max(5, Math.min(90, +e.target.value || 25)); save(); });
   $("#p-brk").addEventListener("change", e => { S.pomo.brk = Math.max(1, Math.min(30, +e.target.value || 5)); save(); });
   $("#p-bm").addEventListener("change", e => { S.timer.breakMin = Math.max(1, Math.min(60, +e.target.value || 10)); save(); });
