@@ -530,7 +530,7 @@ function renderDeadlines() {
     const canMin = DEFAULT_MINMODE[key] != null;
     return `<tr><td><span class="chip ${d.module}">${d.module}</span></td><td><strong>${esc(d.tma)}</strong>${S.deadlines[key] ? ` <span class="tag mint">extended</span>` : ""}</td><td>${nice(d.cutoff)}</td><td>${sub || skipped ? "" : left < 0 ? "Passed" : left === 0 ? "Today" : left + " days"}</td><td>${st}</td>
       <td>${canMin ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-min="${esc(key)}" ${S.minMode[key] ? "checked" : ""}> Aim for 30% only</label>` : ""}</td>
-      <td><button class="btn line" style="min-height:36px;padding:6px 12px" data-ext="${esc(key)}">Extension</button></td></tr>`;
+      <td><div class="row" style="flex-wrap:nowrap;gap:6px">${sub ? (hasScore(key) ? "" : `<button class="btn line" style="min-height:36px;padding:6px 12px" data-unsub="${esc(key)}">Undo</button>`) : `<button class="btn" style="min-height:36px;padding:6px 12px;background:var(--sage)" data-sub="${esc(key)}">Submitted</button><button class="btn line" style="min-height:36px;padding:6px 12px" data-ext="${esc(key)}">Extension</button>`}</div></td></tr>`;
   }).join("");
   const exts = S.extensions.slice().reverse();
   $("#view").innerHTML = `<h1>Deadlines</h1>
@@ -540,6 +540,8 @@ function renderDeadlines() {
   <section class="card"><h2>Extension tracker</h2>${exts.length ? `<div class="tbox"><table><thead><tr><th>Assignment</th><th>Asked</th><th>Status</th><th>New cut-off</th><th>Note</th><th></th></tr></thead><tbody>${exts.map((x, i) => `<tr><td>${esc(x.key.replace("|", " "))}</td><td>${x.asked ? nice(x.asked) : ""}</td><td>${x.status === "granted" ? `<span class="ok">Granted</span>` : x.status === "refused" ? `<span class="badc">Refused</span>` : `<span class="warnc">Waiting</span>`}</td><td>${x.newDate ? nice(x.newDate) : ""}</td><td>${esc(x.note || "")}</td><td><button class="btn line" style="min-height:34px;padding:4px 10px" data-exedit="${S.extensions.length - 1 - i}">Edit</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0">None yet.</p>`}</section>`;
   $$("[data-min]").forEach(c => c.addEventListener("change", () => { S.minMode[c.dataset.min] = c.checked ? 40 : 0; invalidate(); save(); renderDeadlines(); toast(c.checked ? "Plan trimmed to the best-value questions." : "Plan includes every question again."); }));
   $$("[data-ext]").forEach(b => b.addEventListener("click", () => extForm(b.dataset.ext)));
+  $$("[data-sub]").forEach(b => b.addEventListener("click", () => { const [m, t] = b.dataset.sub.split("|"); const f = ITEMS.find(i => i.module === m && i.tma === t && i.finish); if (f) { S.progress[f.id] = 1; S.log.push({ id: f.id, t: Date.now(), d: todayISO(), m }); } S.today = null; checkBadges(); invalidate(); save(); renderDeadlines(); toast(`${m} ${t} marked as submitted.`); }));
+  $$("[data-unsub]").forEach(b => b.addEventListener("click", () => { const [m, t] = b.dataset.unsub.split("|"); const f = ITEMS.find(i => i.module === m && i.tma === t && i.finish); if (f) delete S.progress[f.id]; S.today = null; invalidate(); save(); renderDeadlines(); }));
   $$("[data-exedit]").forEach(b => b.addEventListener("click", () => extForm(S.extensions[+b.dataset.exedit].key, +b.dataset.exedit)));
 }
 function extForm(key, idx) {
@@ -929,12 +931,12 @@ function phaseOf(now, rise, set) {
 }
 const SKY = {
   light: {
-    clear: { day: ["#FFF7E8", "#F7F4EF", "#FDEBD8"], dawn: ["#FDE1CC", "#F8DCE3", "#E7DFF7"], dusk: ["#FCD9C5", "#F6D3DE", "#E1D8F4"], night: ["#DEE4F4", "#E7DFF7", "#F1EEF7"] },
-    hot: { day: ["#FFE4CF", "#FFF1E3", "#FDE9D2"] },
-    cloud: { day: ["#EAEEF3", "#F3F2EF", "#EDEFF2"], night: ["#DCE1EC", "#E6E4EE", "#EEEDF2"] },
-    fog: { day: ["#F2EFEA", "#ECE8E2", "#F4F2EE"], night: ["#E2E1E6", "#EAE8EC", "#EFEEF1"] },
-    rain: { day: ["#DCE8F3", "#E8EEF4", "#E3ECF5"], night: ["#D4DDEB", "#DFE4EE", "#E6EAF1"] },
-    storm: { day: ["#D6DDE7", "#E2E6EC", "#DCE2EA"], night: ["#CDD4E1", "#D9DEE8", "#E0E4EC"] },
+    clear: { day: ["#FFEFD2", "#FFF6E6", "#FCE3CC"], dawn: ["#FDE1CC", "#F8DCE3", "#E7DFF7"], dusk: ["#FCD9C5", "#F6D3DE", "#E1D8F4"], night: ["#DEE4F4", "#E7DFF7", "#F1EEF7"] },
+    hot: { day: ["#FFD9BE", "#FFEBD9", "#FCD9C2"] },
+    cloud: { day: ["#DDE4EE", "#ECEEF2", "#E2E7EE"], night: ["#DCE1EC", "#E6E4EE", "#EEEDF2"] },
+    fog: { day: ["#E9E5DF", "#F1EEEA", "#E4E0DA"], night: ["#E2E1E6", "#EAE8EC", "#EFEEF1"] },
+    rain: { day: ["#CFDEEE", "#E1E9F3", "#D6E2F0"], night: ["#D4DDEB", "#DFE4EE", "#E6EAF1"] },
+    storm: { day: ["#C9D2DF", "#DBE0E8", "#CED6E2"], night: ["#CDD4E1", "#D9DEE8", "#E0E4EC"] },
     snow: { day: ["#EEF3F8", "#F6F8FA", "#EEF2F7"] }
   },
   night: {
@@ -955,7 +957,7 @@ function applySky() {
   document.documentElement.style.setProperty("--bg", c[1]);
   const cv = $("#sky"); if (!cv) return;
   const W = cv.width = innerWidth, H = cv.height = innerHeight;
-  const n = kind === "rain" ? 110 : kind === "storm" ? 150 : kind === "snow" ? 70 : kind === "cloud" ? 6 : kind === "fog" ? 5 : (phase === "night" ? 60 : 0);
+  const n = kind === "rain" ? 110 : kind === "storm" ? 150 : kind === "snow" ? 70 : kind === "cloud" ? 7 : kind === "fog" ? 6 : (phase === "night" ? 60 : 0);
   particles = Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, s: Math.random(), v: Math.random() }));
   cancelAnimationFrame(rafId);
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -970,7 +972,12 @@ function applySky() {
       else { const tw = reduce ? .6 : .4 + .4 * Math.sin(Date.now() / 900 + p.s * 10); ctx.fillStyle = dark ? `rgba(240,240,255,${tw})` : `rgba(130,135,180,${tw * .7})`; ctx.beginPath(); ctx.arc(p.x, p.y * .7, .8 + p.s * 1.2, 0, 7); ctx.fill(); }
     }
     if (kind === "storm" && !reduce) { if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash * (dark ? .12 : .35)})`; ctx.fillRect(0, 0, W, H); flash -= .04; } else if (Math.random() < .002) flash = 1; }
-    if (kind === "clear" && phase !== "night") { const g = ctx.createRadialGradient(W * .85, H * .08, 0, W * .85, H * .08, Math.max(W, H) * .5); g.addColorStop(0, dark ? "rgba(255,220,170,.06)" : "rgba(255,226,180,.55)"); g.addColorStop(1, "rgba(255,226,180,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+    if ((kind === "clear" || kind === "hot") && phase !== "night") {
+      const sx = W * .9, sy = H * .06, pulse = reduce ? 1 : 1 + .04 * Math.sin(Date.now() / 1400);
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, Math.max(W, H) * .6 * pulse); g.addColorStop(0, dark ? "rgba(255,210,160,.10)" : "rgba(255,205,140,.55)"); g.addColorStop(.35, dark ? "rgba(255,210,160,.04)" : "rgba(255,220,170,.25)"); g.addColorStop(1, "rgba(255,226,180,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = dark ? "rgba(255,214,160,.25)" : "rgba(255,196,120,.55)"; ctx.beginPath(); ctx.arc(sx, sy, 60 * pulse, 0, 7); ctx.fill();
+      if (!reduce) rafId = requestAnimationFrame(draw);
+    }
     if (!reduce && particles.length) rafId = requestAnimationFrame(draw);
   };
   draw();
