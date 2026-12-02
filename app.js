@@ -321,10 +321,11 @@ function ring(pct, size, stroke, col, label, inner) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--line)" stroke-width="${stroke}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${d.toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/><text x="50%" y="50%" dy=".35em" text-anchor="middle" font-size="${Math.round(size / 4.6)}" font-weight="800" fill="var(--ink)" font-family="Manrope">${inner == null ? pct + "%" : esc(inner)}</text></svg>`;
 }
 const bar = (pct, col) => `<div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%;background:${col || "var(--acc)"}"></span></div>`;
+const statusHtml = (f, target, cutoff) => !f ? `<span class="muted">Not in the plan yet</span>` : f <= target ? `<span class="ok">On track</span>` : f <= cutoff ? `<span class="warnc">A bit close</span>` : `<span class="warnc">Might need more time</span>`;
 const typeIcon = it => it.type === "read" ? "book" : it.type === "computer" ? "code" : it.finish ? "target" : "pen";
 
 /* ---------------- shell ---------------- */
-const TABS = [["today", "Today"], ["timer", "Timer"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["planner", "Ask the planner"], ["resources", "Resources"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
+const TABS = [["today", "Today"], ["timer", "Timer"], ["progress", "Progress"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["review", "Weekly review"], ["badges", "Badges"], ["settings", "Settings"]];
 let tab = "today";
 function renderSide() {
   $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "#fff")}</span>Study</div>
@@ -337,12 +338,13 @@ function render() {
   document.documentElement.dataset.theme = S.night ? "night" : "light";
   $("#night").setAttribute("aria-pressed", S.night); $("#night").innerHTML = S.night ? `${ic("sun", 16)}Day mode` : `${ic("moon", 16)}Night mode`;
   renderSide();
-  ({ today: renderToday, timer: renderTimer, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, planner: renderPlanner, resources: renderResources, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
+  ({ today: renderToday, timer: renderTimer, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, review: renderReview, badges: renderBadges, settings: renderSettings })[tab]();
   timerLoop();
 }
 let toastT = 0;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
-const quoteFor = iso => PLAN.quotes[Math.abs(P.daysBetween("2026-01-01", iso)) % PLAN.quotes.length];
+const QUOTES = PLAN.quotes.filter(q => !/Qur'an|Bukhari|Muslim/.test(q.s));
+const quoteFor = iso => QUOTES[Math.abs(P.daysBetween("2026-01-01", iso)) % QUOTES.length];
 
 /* ---------------- Today ---------------- */
 function renderToday() {
@@ -361,15 +363,13 @@ function renderToday() {
   const sunday = new Date().getDay() === 0;
   let html = `<div class="row" style="justify-content:space-between;align-items:flex-end">
       <div style="display:flex;flex-direction:column;gap:8px"><h1>${nice(T.date, { weekday: "long", day: "numeric", month: "long" })}</h1>
-      <div class="chips">${T.module ? `<span class="chip ${T.module}">${T.module} day</span>` : `<span class="chip">${T.kind === "off" ? "Day off" : T.kind === "free" ? "Free day" : "All done"}</span>`}<span class="chip">${done} of ${tot} ticked</span></div></div>
-      <div class="row"><button class="btn" data-go="planner">${ic("planner", 16)}Ask the planner</button><button class="btn pri" id="t-timer">${ic(S.timer.mode === "study" ? "pause" : "play", 14)}${S.timer.mode === "study" ? "Stopwatch running" : "Start stopwatch"}</button></div></div>`;
-  if (backupDue) html += `<div class="banner"><span><strong>Weekly backup.</strong> Save a copy of your progress so nothing gets lost.</span><button class="btn pri" id="t-backup">Back up now</button></div>`;
+      <div class="chips">${T.module ? `<span class="chip ${T.module}">${T.module} day</span>` : `<span class="chip">${T.kind === "off" ? "Day off" : T.kind === "free" ? "Free day" : "All done"}</span>`}</div></div>
+      <div class="row"><button class="btn pri" id="t-timer">${ic(S.timer.mode === "study" ? "pause" : "play", 14)}${S.timer.mode === "study" ? "Stopwatch running" : "Start stopwatch"}</button></div></div>`;
   if (sunday) html += `<div class="banner" style="background:var(--sky)"><span><strong>It's Sunday.</strong> Your weekly review is ready.</span><button class="btn pri" data-go="review">See this week</button></div>`;
   html += `<div class="grid g4">
-    <section class="tile" style="background:var(--mint)">${ring(pct, 76, 9, "var(--pri)", `Today ${pct}% done`)}<div><div class="small muted">Today</div><div class="big">${done} / ${tot}</div><div class="small muted">items ticked</div></div></section>
-    <section class="tile" style="background:var(--apricot)"><span style="width:50px;height:50px;border-radius:16px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("flame", 26, "var(--warn)")}</span><div style="display:flex;flex-direction:column;gap:6px"><div class="small muted">Study streak</div><div class="big">${st} day${st === 1 ? "" : "s"}</div><div style="display:flex;gap:4px">${dots}</div></div></section>
-    <section class="tile" style="background:var(--butter)"><div style="display:flex;flex-direction:column;gap:5px;width:100%">${next ? `<div class="small muted">Next deadline · ${next.module} ${esc(next.tma)}</div><div class="big">${daysTo === 0 ? "Today" : daysTo + " day" + (daysTo === 1 ? "" : "s")}</div>${bar(nextPct, "var(--ink)")}<div class="small muted">${nice(next.cutoff)} · ${nextPct}% done</div>` : `<div class="big">No deadlines</div>`}</div></section>
-    <section class="tile" style="background:var(--sky)"><div style="display:flex;flex-direction:column;gap:6px;width:100%"><div class="row small" style="justify-content:space-between"><span class="muted">2:1 · Route 1</span><button class="btn line" style="min-height:30px;padding:4px 10px;font-size:12px" data-go="grades">Grades</button></div>${r1.map(([m, need, p]) => `<div class="row small" style="gap:8px;flex-wrap:nowrap"><strong style="width:54px">${m}</strong><div style="flex:1">${bar(p, `var(--${m})`)}</div><span class="muted" style="width:30px;text-align:right">${need}</span></div>`).join("")}</div></section>
+    <section class="tile" style="background:var(--lilac)">${ring(pct, 76, 9, "var(--acc)", `Today ${pct}% done`)}<div class="big">${done} / ${tot}</div></section>
+    <section class="tile" style="background:var(--apricot)"><span style="width:50px;height:50px;border-radius:16px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("flame", 26, "var(--warn)")}</span><div style="display:flex;flex-direction:column;gap:6px"><div class="big">${st} day${st === 1 ? "" : "s"}</div><div style="display:flex;gap:4px">${dots}</div></div></section>
+    <section class="tile" style="background:var(--butter)"><div style="display:flex;flex-direction:column;gap:5px;width:100%">${next ? `<div class="small muted">${next.module} ${esc(next.tma)}</div><div class="big">${daysTo === 0 ? "Today" : daysTo + " day" + (daysTo === 1 ? "" : "s")}</div>${bar(nextPct, "var(--ink)")}<div class="small muted">${nice(next.cutoff)} · ${nextPct}% done</div>` : `<div class="big">No deadlines</div>`}</div></section>
   </div>`;
   // today list
   let list = "";
@@ -379,20 +379,21 @@ function renderToday() {
     list = `<div class="big" style="font-size:20px">${T.kind === "off" ? "Rest today. It's part of the plan." : T.kind === "free" ? "Nothing due today." : "Everything planned is finished."}</div>`;
   }
   const dk = T.dayKind || "normal";
-  html += `<div class="grid g2"><section class="card"><div class="row" style="justify-content:space-between"><h2>Today's work</h2>
-      <div class="seg" role="group" aria-label="How much time today?">${[["light", "Light day"], ["normal", "Normal"], ["full", "Full day"]].map(([k, l]) => `<button type="button" data-day="${k}" aria-pressed="${dk === k}">${l}</button>`).join("")}</div></div>
-      ${list}
+  html += `<div class="grid g2"><section class="card">${list}
       <div class="row"><button class="btn line" id="t-next">Do the next one</button>${T.kind !== "work" && !T.entries.length ? `<button class="btn" id="t-anyway">Study anyway</button>` : ""}</div></section>
     <div style="display:flex;flex-direction:column;gap:14px">${timerCard(true)}
-      <section class="card" style="background:var(--butter)"><div class="lbl" style="display:flex;gap:8px;align-items:center">${ic("spark", 16, "var(--acc)")}Today's quote</div><blockquote style="margin:0;font-size:20px;line-height:1.4;font-weight:700">“${esc(q.q)}”</blockquote><div class="small muted">${esc(q.s)}</div></section></div></div>`;
+      <section class="card" style="background:var(--sage)"><blockquote style="margin:0;font-size:20px;line-height:1.4;font-weight:700">“${esc(q.q)}”</blockquote><div class="small muted">${esc(q.s)}</div></section></div></div>`;
   // module rings + deadlines
   html += `<div class="grid g3">${MODS.map(m => { const n = nextTMA(m); const seg = n ? tmaSegment(m, n.tma) : []; const p2 = pctOf(seg); const f = n && fin[m + "|" + n.tma];
-      const status = !n ? `<span class="ok">All done</span>` : !f ? `<span class="warnc">Not in the plan yet</span>` : f <= n.target ? `<span class="ok">On track</span>` : f <= n.cutoff ? `<span class="warnc">Tight</span>` : `<span class="badc">At risk: ask for an extension</span>`;
-      return `<section class="card"><div class="row" style="justify-content:space-between"><span class="chip ${m}">${m}</span><span class="small">${status}</span></div><div class="row" style="gap:16px;flex-wrap:nowrap">${ring(modPct(m), 84, 10, `var(--${m})`, `${m} ${modPct(m)}% of the module`)}<div style="flex:1;display:flex;flex-direction:column;gap:6px"><div class="small muted">Whole module</div>${n ? `<div class="small"><strong>${esc(n.tma)}</strong> · ${p2}%</div>${bar(p2, `var(--${m})`)}<div class="small muted">Cut-off ${nice(n.cutoff)}</div>` : ""}</div></div></section>`; }).join("")}</div>`;
+      const status = !n ? `<span class="ok">All done</span>` : statusHtml(f, n.target, n.cutoff);
+      return `<section class="card"><div class="row" style="justify-content:space-between"><span class="chip ${m}">${m}</span><span class="small">${status}</span></div><div class="row" style="gap:16px;flex-wrap:nowrap">${ring(modPct(m), 84, 10, `var(--${m})`, `${m} ${modPct(m)}% of the module`)}<div style="flex:1;display:flex;flex-direction:column;gap:6px">${n ? `<div class="small"><strong>${esc(n.tma)}</strong> · ${p2}%</div>${bar(p2, `var(--${m})`)}<div class="small muted">Cut-off ${nice(n.cutoff)}</div>` : ""}</div></div></section>`; }).join("")}</div>`;
   v.innerHTML = html;
   bindToday();
 }
 function slotLists(entries) {
+  return `<ul class="items">${entries.map((e, k) => itemRow(e, k)).join("")}</ul>`;
+}
+function slotListsOld(entries) {
   const tot = entries.reduce((a, e) => a + e.mins, 0);
   const rows = (a, b) => `<ul class="items">${entries.slice(a, b).map((e, k) => itemRow(e, a + k)).join("")}</ul>`;
   if (tot < 300 || entries.length < 2) return rows(0, entries.length);
@@ -434,9 +435,9 @@ function timerCard(compact) {
     : T.mode === "study" ? `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="stop">${ic("pause", 14)}Stop</button><button class="btn line" style="color:#fff;border-color:rgba(255,255,255,.45)" data-tm="break">${ic("coffee", 16, "#fff")}Take a break</button>`
     : `<button class="btn" style="background:var(--card);color:var(--ink)" data-tm="study">${ic("play", 14)}Back to work</button><button class="btn line" style="color:#fff;border-color:rgba(255,255,255,.45)" data-tm="stop">Stop</button>`;
   return `<section class="card" style="background:var(--timerbg);color:#fff">
-    <div class="row" style="justify-content:space-between"><span class="small" style="font-weight:700">${label}</span>${ic("timer", 18, "#fff")}</div>
+    ${T.pomo ? `<div class="small" style="font-weight:700">${T.pomo.phase === "work" ? "Pomodoro" : "Pomodoro break"}</div>` : T.mode === "break" ? `<div class="small" style="font-weight:700">On a break</div>` : ""}
     <div class="clock" id="clock" style="${compact ? "font-size:48px" : ""}">00:00:00</div>
-    <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14)"><div class="small" style="opacity:.85">Studied today</div><div style="font-size:18px;font-weight:800" id="studied">0m</div></div><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14)"><div class="small" style="opacity:.85">Breaks · ${dayLog(todayISO()).breaks}</div><div style="font-size:18px;font-weight:800" id="breaks">0m</div></div></div>
+    <div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px"><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("book", 18, "#fff")}<span id="studied">0m</span></div></div><div style="padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14)"><div style="display:flex;gap:8px;align-items:center;font-size:18px;font-weight:800">${ic("coffee", 18, "#fff")}<span id="breaks">0m</span></div></div></div>
     <div class="row">${btns}</div></section>`;
 }
 function bindTimerButtons() {
@@ -453,12 +454,11 @@ function renderTimer() {
   <div class="grid g2">${timerCard(false)}
     <section class="card"><h2>Pomodoro</h2>
       <div class="row" style="gap:20px;flex-wrap:nowrap"><svg width="170" height="170" viewBox="0 0 170 170" role="img" aria-label="Pomodoro ring"><circle cx="85" cy="85" r="75" fill="none" stroke="var(--line)" stroke-width="12"/><circle id="pomoRing" cx="85" cy="85" r="75" fill="none" stroke="${T.pomo && T.pomo.phase === "break" ? "var(--warn)" : "var(--acc)"}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${T.pomo ? 471 : 0} 471" transform="rotate(-90 85 85)"/><text id="pomoTime" x="85" y="85" dy=".35em" text-anchor="middle" font-size="30" font-weight="800" fill="var(--ink)" font-family="Manrope">${T.pomo ? "" : String(S.pomo.work).padStart(2, "0") + ":00"}</text></svg>
-      <div style="display:flex;flex-direction:column;gap:10px"><div class="small muted">${T.pomo ? (T.pomo.phase === "work" ? "Focus. The break starts by itself." : "Break. A chime plays when it ends.") : "Focus, then a short break. A chime plays when the break ends."}</div>
-        <div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:90px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:90px"></label></div>
+      <div style="display:flex;flex-direction:column;gap:10px"><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:90px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:90px"></label></div>
         <div class="row">${T.pomo ? `<button class="btn" data-tm="stop">Stop</button>` : `<button class="btn acc" data-tm="pomo">${ic("play", 14, "currentColor")}Start Pomodoro</button>`}</div></div></div>
       <label class="f">Stopwatch break chime after (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:110px"></label>
     </section></div>
-  <section class="card"><div class="row" style="justify-content:space-between"><h2>Your study this week</h2><span class="small muted">From the stopwatch</span></div>
+  <section class="card"><div class="row" style="justify-content:space-between"><h2>Your study this week</h2></div>
     <div style="display:flex;gap:10px;align-items:flex-end;height:180px">${wk.map((d, i) => `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end"><span class="small" style="font-weight:700">${weekMs[i] ? ownTime(weekMs[i]) : ""}</span><div style="width:100%;max-width:48px;height:${Math.max(4, weekMs[i] / maxMs * 120)}px;border-radius:12px;background:${d === todayISO() ? "var(--acc)" : "var(--sky)"}"></div><span class="small muted">${nice(d, { weekday: "short" })}</span></div>`).join("")}</div></section>`;
   bindTimerButtons();
   $("#p-work").addEventListener("change", e => { S.pomo.work = Math.max(5, Math.min(90, +e.target.value || 25)); save(); });
@@ -535,7 +535,7 @@ function renderDeadlines() {
   const rows = deadlines().map(d => {
     const key = d.module + "|" + d.tma, sub = submitted(key), f = fin[key], left = P.daysBetween(t, d.cutoff);
     const skipped = S.skippedTMAs[key];
-    const st = sub ? `<span class="ok">Submitted ✓</span>` : skipped ? `<span class="muted">Skipped</span>` : !f ? `<span class="warnc">Not planned</span>` : f <= d.target ? `<span class="ok">On track</span>` : f <= d.cutoff ? `<span class="warnc">Tight</span>` : `<span class="badc">At risk</span>`;
+    const st = sub ? `<span class="ok">Submitted ✓</span>` : skipped ? `<span class="muted">Skipped</span>` : statusHtml(f, d.target, d.cutoff);
     const canMin = DEFAULT_MINMODE[key] != null;
     return `<tr><td><span class="chip ${d.module}">${d.module}</span></td><td><strong>${esc(d.tma)}</strong>${S.deadlines[key] ? ` <span class="tag mint">extended</span>` : ""}</td><td>${nice(d.cutoff)}</td><td>${sub || skipped ? "" : left < 0 ? "Passed" : left === 0 ? "Today" : left + " days"}</td><td>${st}</td>
       <td>${canMin ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-min="${esc(key)}" ${S.minMode[key] ? "checked" : ""}> Aim for 30% only</label>` : ""}</td>
@@ -544,9 +544,9 @@ function renderDeadlines() {
   const exts = S.extensions.slice().reverse();
   $("#view").innerHTML = `<h1>Deadlines</h1>
   <section class="card"><div class="tbox"><table><thead><tr><th>Module</th><th>Assignment</th><th>Cut-off</th><th>Left</th><th>Status</th><th>Effort</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-  <p class="small muted" style="margin:0">"Aim for 30% only" is for TMAs that count 0% but need 30+ (all M348 TMAs, and M248 TMAs 02 to 05). The plan then picks the best-value questions to get you safely past 30 and saves the rest of the time for your EMA and exam.</p></section>
+</section>
   <section class="card" id="extForm" hidden></section>
-  <section class="card"><h2>Extension tracker</h2>${exts.length ? `<div class="tbox"><table><thead><tr><th>Assignment</th><th>Asked</th><th>Status</th><th>New cut-off</th><th>Note</th><th></th></tr></thead><tbody>${exts.map((x, i) => `<tr><td>${esc(x.key.replace("|", " "))}</td><td>${x.asked ? nice(x.asked) : ""}</td><td>${x.status === "granted" ? `<span class="ok">Granted</span>` : x.status === "refused" ? `<span class="badc">Refused</span>` : `<span class="warnc">Waiting</span>`}</td><td>${x.newDate ? nice(x.newDate) : ""}</td><td>${esc(x.note || "")}</td><td><button class="btn line" style="min-height:34px;padding:4px 10px" data-exedit="${S.extensions.length - 1 - i}">Edit</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0">No extensions logged yet. Use the Extension button next to any assignment.</p>`}</section>`;
+  <section class="card"><h2>Extension tracker</h2>${exts.length ? `<div class="tbox"><table><thead><tr><th>Assignment</th><th>Asked</th><th>Status</th><th>New cut-off</th><th>Note</th><th></th></tr></thead><tbody>${exts.map((x, i) => `<tr><td>${esc(x.key.replace("|", " "))}</td><td>${x.asked ? nice(x.asked) : ""}</td><td>${x.status === "granted" ? `<span class="ok">Granted</span>` : x.status === "refused" ? `<span class="badc">Refused</span>` : `<span class="warnc">Waiting</span>`}</td><td>${x.newDate ? nice(x.newDate) : ""}</td><td>${esc(x.note || "")}</td><td><button class="btn line" style="min-height:34px;padding:4px 10px" data-exedit="${S.extensions.length - 1 - i}">Edit</button></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0">None yet.</p>`}</section>`;
   $$("[data-min]").forEach(c => c.addEventListener("change", () => { S.minMode[c.dataset.min] = c.checked ? 40 : 0; invalidate(); save(); renderDeadlines(); toast(c.checked ? "Plan trimmed to the best-value questions." : "Plan includes every question again."); }));
   $$("[data-ext]").forEach(b => b.addEventListener("click", () => extForm(b.dataset.ext)));
   $$("[data-exedit]").forEach(b => b.addEventListener("click", () => extForm(S.extensions[+b.dataset.exedit].key, +b.dataset.exedit)));
@@ -561,7 +561,7 @@ function extForm(key, idx) {
     <label class="f">New cut-off<input class="in" type="date" id="x-date" value="${x.newDate || ""}"></label></div>
     <label class="f">Note<input class="in" id="x-note" value="${esc(x.note || "")}" placeholder="e.g. emailed tutor"></label>
     <div class="row"><button class="btn pri" id="x-save">Save</button><button class="btn" id="x-cancel">Cancel</button>${S.deadlines[key] ? `<button class="btn line" id="x-reset">Back to original date</button>` : ""}</div>
-    <p class="small muted" style="margin:0">When the status is Granted, the new cut-off is used everywhere and the plan reshuffles.</p>`;
+`;
   $("#x-status").value = x.status || "waiting";
   f.scrollIntoView({ behavior: "smooth" });
   $("#x-cancel").addEventListener("click", () => { f.hidden = true; });
@@ -589,7 +589,7 @@ function renderGrades() {
   const needTxt = (n, label) => n == null ? `<span class="ok">All ${label} entered</span>` : n > 100 ? `<span class="badc">Out of reach from TMAs alone</span>` : `<strong>${Math.ceil(n)}+</strong> on average`;
   $("#view").innerHTML = `<h1>Grades</h1>
   <div class="grid g4">
-    <section class="tile" style="background:var(--mint)">${ring(Math.max(0, Math.min(100, res.pts ? Math.round((1440 - res.pts) / (1440 - 360) * 100) : 0)), 80, 10, clsCol, "Predicted class", res.cls)}<div><div class="small muted">Predicted class</div><div class="big">${res.cls}</div><div class="small muted">${res.pts ? res.pts + " points (2:1 is 900 or less)" : ""}</div></div></section>
+    <section class="tile" style="background:var(--lilac)">${ring(Math.max(0, Math.min(100, res.pts ? Math.round((1440 - res.pts) / (1440 - 360) * 100) : 0)), 80, 10, clsCol, "Predicted class", res.cls)}<div><div class="small muted">Predicted class</div><div class="big">${res.cls}</div><div class="small muted">${res.pts ? res.pts + " points (2:1 is 900 or less)" : ""}</div></div></section>
     <section class="tile" style="background:var(--sky)"><div style="display:flex;flex-direction:column;gap:4px"><div class="small muted">MST374 · need 70+ overall</div><div class="big">${mNeed == null ? Math.round(mstOS(0)) : Math.ceil(Math.min(100, mNeed)) + "+"}</div><div class="small muted">${mNeed == null ? "Final score" : "average on the TMAs left"}</div></div></section>
     <section class="tile" style="background:var(--butter)"><div style="display:flex;flex-direction:column;gap:4px"><div class="small muted">M348 · EMA is 100%</div><div class="big">70+</div><div class="small muted">on the EMA · TMAs at 30+: ${c348} of 4</div></div></section>
     <section class="tile" style="background:var(--apricot)"><div style="display:flex;flex-direction:column;gap:4px"><div class="small muted">M248 · need 55+ overall</div><div class="big">${Math.ceil(exNeed)}+</div><div class="small muted">on the exam${t6 == null ? " (and TMA 06)" : ""} · TMAs at 30+: ${c248} of 4</div></div></section>
@@ -603,13 +603,13 @@ function renderGrades() {
   <section class="card"><div class="row" style="justify-content:space-between"><div class="row"><span class="chip M248">M248</span><h2>TMA 06 20%, exam 80%</h2></div><span class="small muted">Need 30+ on four of TMAs 01 to 05</span></div>
     <div class="row">${m248T.map(t => scoreInput("M248|" + t, t)).join("")}${scoreInput("M248|TMA 06", "TMA 06")}${scoreInput("M248|Exam", "Exam")}</div>
     <div class="small">${c248 >= 4 ? `<span class="ok">TMA rule met.</span>` : `You need <strong>${4 - c248} more</strong> of TMAs 01 to 05 at 30+.`} For Route 1 you need 55+ overall: ${t6 == null ? "about <strong>55+ on both TMA 06 and the exam</strong>" : `<strong>${Math.ceil(exNeed)}+ on the exam</strong>`}.</div></section>
-  <section class="card"><h2>What if?</h2><p class="small muted" style="margin:0">Slide to try scores for anything not entered yet. Entered scores are kept as they are.</p>
+  <section class="card"><h2>What if?</h2>
     ${[["mst", "MST374 TMAs not yet marked"], ["ema", "M348 EMA"], ["m248", "M248 TMA 06 and exam"]].map(([k, l]) => `<label class="f">${l}: <span style="color:var(--ink);font-size:16px" id="wv-${k}">${wi[k]}</span><input type="range" min="40" max="100" value="${wi[k]}" data-wi="${k}"></label>`).join("")}
     <div class="tbox"><table><thead><tr><th>Module</th><th>Level</th><th>Credits</th><th>Grade</th><th>Points</th></tr></thead><tbody>
       ${FIXED.map(m => `<tr><td>${m.code}</td><td>${m.level}</td><td>${m.credits}</td><td>${GNAME[m.grade]}</td><td>${m.credits * m.grade * (m.level === 3 ? 2 : 1)}</td></tr>`).join("")}
       ${[["MST374", 3, predMST], ["M348", 3, predEMA], ["M248", 2, pred248]].map(([c, l, s]) => { const g = gradeOf(s); return `<tr><td><strong>${c}</strong></td><td>${l}</td><td>30</td><td>${g ? GNAME[g] : "Fail"} <span class="muted small">(${Math.round(s)})</span></td><td>${g ? 30 * g * (l === 3 ? 2 : 1) : "–"}</td></tr>`; }).join("")}
       <tr><td colspan="4"><strong>Total</strong> (First ≤ 630, 2:1 ≤ 900, 2:2 ≤ 1170)</td><td><strong>${res.pts || "–"}</strong></td></tr></tbody></table></div>
-    <p class="small muted" style="margin:0">Uses the OU's standard grade bands (85, 70, 55, 40) and the class of honours rules, including the borderline test. The Module Result Panel makes the final decision.</p></section>`;
+</section>`;
   $$("[data-score]").forEach(i => i.addEventListener("change", () => { const v = i.value.trim(); if (v === "") delete S.scores[i.dataset.score]; else S.scores[i.dataset.score] = Math.max(0, Math.min(100, +v)); S.today = null; invalidate(); save(); renderGrades(); }));
   $$("[data-wi]").forEach(r => { r.addEventListener("input", () => { $("#wv-" + r.dataset.wi).textContent = r.value; }); r.addEventListener("change", () => { S.whatIf[r.dataset.wi] = +r.value; save(); renderGrades(); }); });
 }
@@ -640,7 +640,7 @@ const PLANNER_SYSTEM = `You are the planner inside Aaminah's OU study app. She t
 Only include what needs changing. Keep her goal in mind and protect deadlines. If something she asks would miss a cut-off, say so kindly in the reply and suggest asking for an extension. If you need information, ask in "reply" and leave "changes" empty.`;
 async function askPlanner(text) {
   const key = apiKey();
-  if (!key) { toast("Add your API key in Settings first."); go("settings"); return; }
+  if (!key) { toast("Add your API key first."); return; }
   S.chat.push({ role: "user", text }); save(); renderPlanner(true);
   try {
     const msgs = S.chat.slice(-8).map(m => ({ role: m.role === "user" ? "user" : "assistant", content: m.role === "user" ? m.text : JSON.stringify({ reply: m.text }) }));
@@ -681,20 +681,18 @@ function renderPlanner(busy) {
   let diff = "";
   if (pending && !busy) {
     const rows = previewChanges(pending);
-    diff = `<section class="card" style="background:var(--butter)"><h2>Proposed change</h2>${rows.length ? `<div class="tbox"><table class="diff"><thead><tr><th>Assignment</th><th>Cut-off</th><th>Finish before</th><th>Finish after</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.k.replace("|", " "))}</td><td>${nice(r.cutoff)}</td><td>${r.before ? nice(r.before) : "–"}</td><td class="new ${r.after && r.after > r.cutoff ? "badc" : ""}">${r.after ? nice(r.after) : "–"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0">No finish dates move. Your days and settings change as described.</p>`}
+    diff = `<section class="card" style="background:var(--butter)"><h2>Proposed change</h2>${rows.length ? `<div class="tbox"><table class="diff"><thead><tr><th>Assignment</th><th>Cut-off</th><th>Finish before</th><th>Finish after</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.k.replace("|", " "))}</td><td>${nice(r.cutoff)}</td><td>${r.before ? nice(r.before) : "–"}</td><td class="new ${r.after && r.after > r.cutoff ? "warnc" : ""}">${r.after ? nice(r.after) : "–"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0">No finish dates move. Your days and settings change as described.</p>`}
       <div class="row"><button class="btn pri" id="pl-apply">Apply</button><button class="btn" id="pl-discard">Discard</button></div></section>`;
   }
-  $("#view").innerHTML = `<h1>Ask the planner</h1>
-  ${hasKey ? "" : `<div class="banner"><span>Add your Claude API key in Settings to use the planner. It stays in this browser only.</span><button class="btn pri" data-go="settings">Settings</button></div>`}
-  <section class="card"><div style="display:flex;flex-direction:column;gap:10px;max-height:460px;overflow:auto" id="chatbox">${S.chat.length ? S.chat.slice(-20).map(m => `<div class="bubble ${m.role === "user" ? "me" : ""}">${esc(m.text)}</div>`).join("") : `<div class="muted">Tell me what's changed and I'll rework your plan. For example:<br>"I'm behind on M348, push everything back but keep TMA 02 on time"<br>"I got an extension for M248 TMA 03 to 2 February"<br>"Day off this Thursday"<br>"I want MST374 TMA 02 finished by 5 January"</div>`}${busy ? `<div class="bubble muted">Thinking…</div>` : ""}</div>
-    <form id="pl-form" class="row" style="flex-wrap:nowrap"><label class="sr" for="pl-in">Your message</label><textarea class="in" id="pl-in" rows="2" style="flex:1;resize:vertical" placeholder="What do you want to change?" ${busy ? "disabled" : ""}></textarea><button class="btn pri" ${busy ? "disabled" : ""}>Send</button></form>
+  const box = $("#plannerBox"); if (!box) return;
+  box.innerHTML = `<section class="card"><h2>Ask the planner</h2><div style="display:flex;flex-direction:column;gap:10px;max-height:460px;overflow:auto" id="chatbox">${S.chat.slice(-20).map(m => `<div class="bubble ${m.role === "user" ? "me" : ""}">${esc(m.text)}</div>`).join("")}${busy ? `<div class="bubble muted">Thinking…</div>` : ""}</div>
+    <form id="pl-form" class="row" style="flex-wrap:nowrap"><label class="sr" for="pl-in">Your message</label><textarea class="in" id="pl-in" rows="2" style="flex:1;resize:vertical" placeholder="e.g. Day off Thursday, or I got an extension for M248 TMA 03 to 2 Feb" ${busy ? "disabled" : ""}></textarea><button class="btn pri" ${busy ? "disabled" : ""}>Send</button></form>
     ${S.chat.length ? `<button class="btn line" id="pl-clear" style="align-self:flex-start">Clear chat</button>` : ""}</section>${diff}`;
   const cb = $("#chatbox"); cb.scrollTop = cb.scrollHeight;
-  $$("[data-go]").forEach(b => b.addEventListener("click", () => go(b.dataset.go)));
   $("#pl-form").addEventListener("submit", ev => { ev.preventDefault(); const t = $("#pl-in").value.trim(); if (t) askPlanner(t); });
   $("#pl-in").addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); $("#pl-form").requestSubmit(); } });
   const cl = $("#pl-clear"); if (cl) cl.addEventListener("click", () => { S.chat = []; pending = null; save(); renderPlanner(); });
-  const ap = $("#pl-apply"); if (ap) ap.addEventListener("click", () => { applyChanges(pending); pending = null; rebuildItems(); S.today = null; invalidate(); save(); toast("Plan updated."); renderPlanner(); });
+  const ap = $("#pl-apply"); if (ap) ap.addEventListener("click", () => { applyChanges(pending); pending = null; rebuildItems(); S.today = null; invalidate(); save(); toast("Plan updated."); renderSide(); renderPlanner(); });
   const ds = $("#pl-discard"); if (ds) ds.addEventListener("click", () => { pending = null; renderPlanner(); });
 }
 
@@ -749,9 +747,9 @@ async function renderResources() {
     filesHtml = `<div class="row"><label class="sr" for="res-q">Filter files</label><input class="in" id="res-q" placeholder="Filter, e.g. book2 or tma03" value="${esc(S.resQ || "")}" style="flex:1;max-width:360px"><span class="small muted">${files.length} files</span></div>
       <div class="grid g3">${Object.entries(groups).filter(([, xs]) => xs.length).map(([g, xs]) => `<section class="card"><div class="row" style="justify-content:space-between"><span class="chip ${g}">${g}</span><span class="small muted">${xs.length}</span></div><ul class="items" style="max-height:420px;overflow:auto">${xs.sort((a, b) => a.path.localeCompare(b.path)).map(f => `<li><span style="color:var(--muted)">${ic(kind(f.path) === "Computer" ? "code" : kind(f.path) === "TMA" ? "pen" : "book", 18)}</span><button class="item-main" data-file="${esc(f.path)}"><span class="item-title" style="font-size:13px">${esc(f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "))}</span><span class="item-sub">${kind(f.path)} · ${esc(f.path.split("/").slice(0, -1).join("/") || "main folder")}</span></button></li>`).join("")}</ul></section>`).join("")}</div>`;
   } else if (folderState === "ask") {
-    filesHtml = `<section class="card"><h2>Reconnect your study folder</h2><p class="muted" style="margin:0">Your browser asks again each time for safety.</p><div class="row"><button class="btn pri" id="r-re">Allow access</button><button class="btn" id="r-con">Choose a different folder</button></div></section>`;
+    filesHtml = `<section class="card"><h2>Reconnect your study folder</h2><div class="row"><button class="btn pri" id="r-re">Allow access</button><button class="btn" id="r-con">Choose a different folder</button></div></section>`;
   } else {
-    filesHtml = `<section class="card"><h2>Connect your study folder</h2><p class="muted" style="margin:0">Pick your <strong>OU Study App</strong> folder (in Documents). Your files stay on your laptop and are never uploaded.</p><div class="row"><button class="btn pri" id="r-con">${ic("folder", 16)}Choose folder</button></div></section>`;
+    filesHtml = `<section class="card"><h2>Connect your OU Study App folder</h2><div class="row"><button class="btn pri" id="r-con">${ic("folder", 16)}Choose folder</button></div></section>`;
   }
   v.innerHTML = `<h1>Resources</h1>${filesHtml}
   <section class="card"><h2>OU links</h2><div class="grid g3">${OU_LINKS.map(([n, u, d]) => `<a href="${u}" target="_blank" rel="noopener" style="display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:16px;background:var(--soft);text-decoration:none;color:var(--ink)"><span style="color:var(--acc)">${ic("link", 18)}</span><span><strong>${esc(n)}</strong><br><span class="small muted">${esc(d)}</span></span></a>`).join("")}</div></section>`;
@@ -774,13 +772,13 @@ async function openEntry(e, idx, it0) {
   const refs = PLAN.refs.filter(r => r.module === it.module);
   const checklist = it.finish ? (PLAN.checklists[it.module] || []) : [];
   if (checklist.length) body += `<div style="padding:18px;display:flex;flex-direction:column;gap:8px"><h3>Before you submit</h3>${checklist.map((c, i) => { const k = it.id + ":" + i; return `<label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" data-chk="${esc(k)}" ${S.checks[k] ? "checked" : ""} style="width:20px;height:20px;margin-top:2px"> <span>${esc(c)}</span></label>`; }).join("")}</div>`;
-  if (it.type === "computer" && it.nb) body += `<div style="padding:18px 18px 0" class="small">Notebook: <strong>${esc(it.nb.split("/").pop())}</strong>. Open it in Jupyter, then work through the session.</div>`;
+  if (it.type === "computer" && it.nb) body += `<div style="padding:18px 18px 0" class="small">Notebook: <strong>${esc(it.nb.split("/").pop())}</strong></div>`;
   if (refs.length) body += `<div class="row" style="padding:12px 18px"><span class="small muted">Look up:</span>${refs.map(r => `<button class="btn line" style="min-height:34px;padding:4px 12px" data-ref="${esc(r.file)}">${esc(r.title)}</button>`).join("")}</div>`;
   if (it.file) {
-    if (folderState === "ok") body += `<div style="padding:0 18px 18px" class="row"><button class="btn pri" id="m-pdf">${ic("book", 16)}Open the PDF</button><span class="small muted">Opens in a new tab at the right page.</span></div>`;
-    else body += `<div style="padding:18px" class="row"><span>To open the PDF here, connect your study folder once.</span><button class="btn pri" id="m-con">${folderState === "ask" ? "Allow access" : "Connect folder"}</button></div>`;
+    if (folderState === "ok") body += `<div style="padding:0 18px 18px" class="row"><button class="btn pri" id="m-pdf">${ic("book", 16)}Open the PDF</button></div>`;
+    else body += `<div style="padding:18px" class="row"><button class="btn pri" id="m-con">${folderState === "ask" ? "Allow access" : "Connect folder"}</button></div>`;
   }
-  if (!body) body = `<div style="padding:18px" class="muted">Nothing to open for this one. Tick it when it's done.</div>`;
+  if (!body) body = "";
   $("#m-body").innerHTML = body;
   m.hidden = false; $("#m-close").focus();
   const close = () => { m.hidden = true; };
@@ -803,7 +801,7 @@ function renderReview() {
   const perMod = MODS.map(m => [m, ticks.filter(x => x.m === m).length]);
   const fut = futurePlan(), fin = finishDates(fut);
   const nextWeek = nxt.map(d => fut.find(x => x.date === d) || { date: d });
-  const tmaStatus = deadlines().filter(d => !submitted(d.module + "|" + d.tma) && !S.skippedTMAs[d.module + "|" + d.tma]).slice(0, 5).map(d => { const f = fin[d.module + "|" + d.tma]; return { d, s: !f ? ["warnc", "Not planned"] : f <= d.target ? ["ok", "On track"] : f <= d.cutoff ? ["warnc", "Tight"] : ["badc", "At risk"] }; });
+  const tmaStatus = deadlines().filter(d => !submitted(d.module + "|" + d.tma) && !S.skippedTMAs[d.module + "|" + d.tma]).slice(0, 5).map(d => { const f = fin[d.module + "|" + d.tma]; return { d, s: !f ? ["muted", "Not in the plan yet"] : f <= d.target ? ["ok", "On track"] : f <= d.cutoff ? ["warnc", "A bit close"] : ["warnc", "Might need more time"] }; });
   const maxT = Math.max(1, ...wk.map(d => S.log.filter(x => x.d === d).length));
   $("#view").innerHTML = `<h1>Weekly review</h1><div class="muted">${nice(wk[0], { day: "numeric", month: "long" })} to ${nice(wk[6], { day: "numeric", month: "long" })}</div>
   <div class="grid g4">
@@ -831,10 +829,10 @@ function renderSettings() {
   const st = S.settings, f = factors();
   const per = (st.periods || [])[0] || { from: "2026-12-01", to: "2027-02-07", mins: 420 };
   $("#view").innerHTML = `<h1>Settings</h1>
-  <section class="card"><h2>Planner (AI)</h2>
-    <label class="f">Claude API key<input class="in" type="password" id="s-key" value="${esc(apiKey())}" placeholder="sk-ant-…" autocomplete="off"></label>
+  <div id="plannerBox" style="display:flex;flex-direction:column;gap:18px"></div>
+  <section class="card"><h2>Claude API key</h2>
+    <label class="f">Key<input class="in" type="password" id="s-key" value="${esc(apiKey())}" placeholder="sk-ant-…" autocomplete="off"></label>
     <label class="f">Model<input class="in" id="s-model" value="${esc(S.model || "claude-sonnet-5-5")}"></label>
-    <p class="small muted" style="margin:0">Your key is saved in this browser only. It is never in your GitHub files.</p>
     <div class="row"><button class="btn pri" id="s-savekey">Save</button>${apiKey() ? `<button class="btn line" id="s-delkey">Remove key</button>` : ""}</div></section>
   <section class="card"><h2>Study days</h2>
     <div class="row"><label class="f">From<input class="in" type="date" id="s-pf" value="${per.from}"></label><label class="f">To<input class="in" type="date" id="s-pt" value="${per.to}"></label>
@@ -844,12 +842,11 @@ function renderSettings() {
     <div class="row"><label class="f">Days off from<input class="in" type="date" id="s-sf"></label><label class="f">to<input class="in" type="date" id="s-st"></label><button class="btn" id="s-addoff">Add days off</button></div>
     ${(st.skipDates || []).length ? `<div class="chips">${st.skipDates.slice().sort().map(d => `<button class="chip" data-unskip="${d}" style="border:none;cursor:pointer">${nice(d)} ✕</button>`).join("")}</div>` : ""}
     <div class="row"><button class="btn pri" id="s-savedays">Save study days</button></div></section>
-  <section class="card"><h2>Your pace</h2><p class="small muted" style="margin:0">Learned from the stopwatch as you tick things off. The planner uses this quietly so your dates are realistic.</p>
-    <div class="row">${[["read", "Reading"], ["computer", "Computer work"], ["tma", "TMA questions"]].map(([k, l]) => `<span class="chip">${l}: ${(S.samples[k] || []).length >= 5 ? "learned" : "learning"}</span>`).join("")}</div></section>
-  <section class="card"><h2>Your study folder</h2><p class="small muted" style="margin:0">${folderState === "ok" ? "Connected. PDFs open from your laptop." : "Not connected. Connect it on the Resources page."}</p><div class="row"><button class="btn" id="s-folder">${folderState === "ok" ? "Change folder" : "Connect folder"}</button></div></section>
-  <section class="card"><h2>Backup</h2><p class="small muted" style="margin:0">Last backup: ${S.lastBackup ? new Date(S.lastBackup).toLocaleDateString("en-GB") : "never"}. You can also restore a backup from your old study app.</p>
+  <section class="card"><h2>Your study folder</h2><div class="small">${folderState === "ok" ? "Connected" : "Not connected"}</div><div class="row"><button class="btn" id="s-folder">${folderState === "ok" ? "Change folder" : "Connect folder"}</button></div></section>
+  <section class="card"><h2>Backup</h2><div class="small">Last backup: ${S.lastBackup ? new Date(S.lastBackup).toLocaleDateString("en-GB") : "never"}${!S.lastBackup || Date.now() - S.lastBackup > 7 * 864e5 ? ` <span class="tag">due</span>` : ""}</div>
     <div class="row"><button class="btn pri" id="s-backup">Back up now</button><label class="btn" for="s-restore">Restore a backup</label><input type="file" id="s-restore" accept=".json,application/json" class="sr"></div></section>
-  <section class="card"><h2>Start again</h2><p class="small muted" style="margin:0">Clears every tick, score and setting in this browser. Back up first.</p><div class="row"><button class="btn line" id="s-reset" style="color:var(--bad)">Clear everything</button></div></section>`;
+  <section class="card"><h2>Start again</h2><div class="row"><button class="btn line" id="s-reset" style="color:var(--bad)">Clear everything</button></div></section>`;
+  renderPlanner();
   $("#s-savekey").addEventListener("click", () => { try { localStorage.setItem(KEYKEY, $("#s-key").value.trim()); } catch (e) { /* */ } S.model = $("#s-model").value.trim() || "claude-sonnet-5-5"; save(); toast("Saved."); renderSettings(); });
   const dk = $("#s-delkey"); if (dk) dk.addEventListener("click", () => { try { localStorage.removeItem(KEYKEY); } catch (e) { /* */ } toast("Key removed."); renderSettings(); });
   $("#s-addoff").addEventListener("click", () => { const a = $("#s-sf").value, b = $("#s-st").value || a; if (!a) return; const set = new Set(st.skipDates || []); for (let d = a, g = 0; d <= b && g < 200; d = P.addDays(d, 1), g++) set.add(d); st.skipDates = Array.from(set); S.today = null; invalidate(); save(); renderSettings(); toast("Days off added."); });
