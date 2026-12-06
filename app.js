@@ -395,7 +395,7 @@ const statusHtml = (f, target, cutoff) => !f ? `<span class="muted">Not in the p
 const typeIcon = it => it.type === "read" ? "book" : it.type === "computer" ? "code" : it.finish ? "target" : "pen";
 
 /* ---------------- shell ---------------- */
-const TABS = [["today", "Today"], ["plan", "Daily plan"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["progress", "Progress"], ["resources", "Resources"], ["settings", "Settings"]];
+const TABS = [["today", "Today"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["resources", "Resources"], ["settings", "Settings"]];
 let tab = "today";
 function renderSide() {
   $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "var(--ink)")}</span>Study</div>
@@ -585,7 +585,7 @@ function renderDailyPlan() {
     if (d.date > last) break;
     const w = P.addDays(d.date, -((P.fromISO(d.date).getDay() + 6) % 7));
     if (w !== wk) { if (wk) html += `</div></section>`; wk = w; html += `<section class="card"><h2>Week of ${nice(w, { day: "numeric", month: "long" })}</h2><div class="dp-list">`; }
-    const tags = (cutOn[d.date] || []).map(x => `<span class="tag" style="background:var(--rose)">${esc(x.module + " " + x.tma)} cut-off</span>`).concat((aimOn[d.date] || []).map(x => `<span class="tag" style="background:var(--butter)">aim: ${esc(x.module + " " + x.tma)}</span>`)).join(" ");
+    const tags = (cutOn[d.date] || []).map(x => `<span class="tag" style="background:var(--rose)">${esc(x.module + " " + x.tma)} cut-off</span>`).concat((aimOn[d.date] || []).map(x => `<span class="tag" style="background:var(--lilac)">aim: ${esc(x.module + " " + x.tma)}</span>`)).join(" ");
     const mods = [...new Set((d.entries || []).map(e => BYID[e.id] && BYID[e.id].module).filter(Boolean))];
     const lines = d.off ? [] : todaySummary((d.entries || []).filter(e => !e.stretch));
     const plus = !d.today && !d.off && (d.entries || []).length && d.date <= STRETCH_UNTIL ? `<span class="tag" style="background:var(--mint)">+2 extra</span>` : "";
@@ -600,6 +600,23 @@ function renderDailyPlan() {
 
 /* ---------------- Calendar ---------------- */
 let calMonth = null;
+let calSel = null;
+function calDayHtml(d) {
+  const t = todayISO();
+  let entries = [], off = false, past = false;
+  if (d === t) { ensureToday(); entries = S.today.entries; off = S.today.kind === "off" && !entries.length; }
+  else if (d > t) { const p = futurePlan().find(x => x.date === d); if (p) { entries = p.entries || []; off = !!p.off; } else off = !P.cap(d, Object.assign({}, P.DEFAULT_SETTINGS, S.settings)); }
+  else { past = true; entries = S.log.filter(x => x.d === d).map(x => ({ id: x.id, part: "all", done: true })).filter(e => BYID[e.id]); off = !entries.length && !P.cap(d, Object.assign({}, P.DEFAULT_SETTINGS, S.settings)); }
+  const dls = deadlines(), tags = dls.filter(x => x.cutoff === d).map(x => `<span class="tag" style="background:var(--rose)">${esc(x.module + " " + x.tma)} cut-off</span>`).concat(dls.filter(x => x.target && x.target !== x.cutoff && x.target === d && !submitted(x.module + "|" + x.tma)).map(x => `<span class="tag" style="background:var(--lilac)">aim: ${esc(x.module + " " + x.tma)}</span>`)).join(" ");
+  const main = entries.filter(e => !e.stretch), extra = entries.filter(e => e.stretch);
+  const showExtra = !past && d !== t && !off && main.length && d <= STRETCH_UNTIL;
+  const lines = todaySummary(main);
+  return `<h2>${nice(d, { weekday: "long", day: "numeric", month: "long" })}</h2>${tags ? `<div class="row" style="gap:6px">${tags}</div>` : ""}
+    ${off ? `<p class="muted" style="margin:0">Day off</p>` : !entries.length ? `<p class="muted" style="margin:0">${past ? "Nothing ticked off" : "Nothing planned"}</p>` : `
+    ${past ? `<div class="small muted">What you ticked off</div>` : ""}<div class="cal-sum">${lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>
+    <ul class="cal-list">${main.map(e => `<li${e.done && !past ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(past ? BYID[e.id].title : entryLabel(e))}</li>`).join("")}${extra.map(e => `<li${e.done ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(entryLabel(e))} <span class="tag" style="background:var(--mint)">extra</span></li>`).join("")}</ul>
+    ${showExtra ? `<div class="small"><span class="tag" style="background:var(--mint)">+2 extra</span> added on the day</div>` : ""}`}`;
+}
 function renderCalendar() {
   const t = todayISO(); calMonth = calMonth || t.slice(0, 7);
   const [y, mo] = calMonth.split("-").map(Number);
@@ -613,13 +630,15 @@ function renderCalendar() {
     if (d === t && S.today) { mod = S.today.module; note = S.today.kind === "off" ? "Day off" : ""; }
     else if (d > t) { const p = byDate[d]; if (p) { mod = p.module || null; note = p.off ? "Day off" : ""; } }
     else { const ms = Array.from(new Set(S.log.filter(x => x.d === d).map(x => x.m))); mod = ms[0] || null; note = ms.length ? "" : (P.cap(d, S.settings) === 0 ? "Day off" : ""); }
-    const dd = dls.filter(x => x.cutoff === d).map(x => `<span class="dl">${x.module} ${esc(x.tma)}</span>`).join("");
-    cells += `<div class="d ${d === t ? "today" : ""} ${inMonth ? "" : "out"}"><strong>${+d.slice(8)}</strong>${mod ? `<span class="chip ${mod}" style="font-size:11px;padding:2px 8px">${mod}</span>` : note ? `<span class="muted">${note}</span>` : ""}${dd}</div>`;
+    const dd = dls.filter(x => x.cutoff === d).map(x => `<span class="dl">${x.module} ${esc(x.tma)}</span>`).join("") + dls.filter(x => x.target && x.target !== x.cutoff && x.target === d && !submitted(x.module + "|" + x.tma)).map(x => `<span class="dl" style="background:var(--lilac)">aim ${x.module} ${esc(x.tma)}</span>`).join("");
+    cells += `<div class="d ${d === t ? "today" : ""} ${inMonth ? "" : "out"} ${d === calSel ? "sel" : ""}" data-day="${d}" role="button" tabindex="0" aria-label="${nice(d)}"><strong>${+d.slice(8)}</strong>${mod ? `<span class="chip ${mod}" style="font-size:11px;padding:2px 8px">${mod}</span>` : note ? `<span class="muted">${note}</span>` : ""}${dd}</div>`;
   }
   const label = new Date(y, mo - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
   $("#view").innerHTML = `<div class="row" style="justify-content:space-between"><h1>${label}</h1><div class="row"><button class="btn" id="c-prev" aria-label="Previous month">‹</button><button class="btn" id="c-today">This month</button><button class="btn" id="c-next" aria-label="Next month">›</button></div></div>
-  <section class="card"><div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => `<div class="lbl" style="text-align:center">${x}</div>`).join("")}${cells}</div>
-  <div class="row small"><span class="chip MST374">MST374</span><span class="chip M348">M348</span><span class="chip M248">M248</span><span class="dl" style="padding:3px 8px;border-radius:8px;background:var(--rose);font-weight:700">Cut-off</span></div></section>`;
+  <div class="calwrap"><section class="card"><div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(x => `<div class="lbl" style="text-align:center">${x}</div>`).join("")}${cells}</div>
+  <div class="row small"><span class="chip MST374">MST374</span><span class="chip M348">M348</span><span class="chip M248">M248</span><span class="dl" style="padding:3px 8px;border-radius:8px;background:var(--rose);font-weight:700">Cut-off</span><span class="dl" style="padding:3px 8px;border-radius:8px;background:var(--lilac);font-weight:700">Aim</span></div></section>
+  <section class="card calday" id="calday">${calDayHtml(calSel || t)}</section></div>`;
+  $$("#view [data-day]").forEach(el => { const pick = () => { calSel = el.dataset.day; $$("#view [data-day]").forEach(x => x.classList.toggle("sel", x === el)); $("#calday").innerHTML = calDayHtml(calSel); }; el.addEventListener("click", pick); el.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } }); });
   const shift = n => { const d = new Date(y, mo - 1 + n, 1); calMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; renderCalendar(); };
   $("#c-prev").addEventListener("click", () => shift(-1)); $("#c-next").addEventListener("click", () => shift(1)); $("#c-today").addEventListener("click", () => { calMonth = null; renderCalendar(); });
 }
@@ -680,8 +699,11 @@ function gradeRow(key, label, need, okAt) {
   return `<tr><td><strong>${esc(label)}</strong></td><td>${skipped ? "" : `<input class="in" type="number" min="0" max="100" inputmode="numeric" data-score="${esc(key)}" value="${v == null ? "" : v}" aria-label="${esc(label)} score" style="width:84px;padding:8px 10px">`}</td><td style="text-align:right">${res}</td></tr>`;
 }
 function renderGrades() {
-  const wi = S.whatIf || (S.whatIf = { mst: 72, ema: 72, m248: 60 });
   const mNeed = mstNeed(70);
+  const t6k = sc("M248|TMA 06"), exk = sc("M248|Exam");
+  const clampW = v => Math.max(40, Math.min(100, Math.ceil(v)));
+  // the bars always start on the lowest scores that still give a 2:1 (Route 1), updated as marks come in
+  const wi = S.whatIf = { mst: mNeed == null ? 70 : clampW(mNeed), ema: 70, m248: clampW(t6k == null && exk == null ? 55 : t6k == null ? (55 - 0.8 * exk) / 0.2 : (55 - 0.2 * t6k) / 0.8) };
   const m348T = ["TMA 01", "TMA 02", "TMA 03", "TMA 04", "TMA 05", "TMA 06"], m248T = ["TMA 01", "TMA 02", "TMA 03", "TMA 04", "TMA 05"];
   const c348 = thirtyCount("M348", m348T), c248 = thirtyCount("M248", m248T);
   const left348 = m348T.filter(t => !S.skippedTMAs["M348|" + t] && sc("M348|" + t) == null).length, left248 = m248T.filter(t => sc("M248|" + t) == null).length;
@@ -692,18 +714,17 @@ function renderGrades() {
   const predMST = mstOS(wi.mst), predEMA = sc("M348|EMA") == null ? wi.ema : sc("M348|EMA"), pred248 = m248OS(wi.m248, wi.m248);
   const res = classify(gradeOf(predMST), gradeOf(predEMA), gradeOf(pred248));
   $("#view").innerHTML = `<h1>Grades</h1>
-  <section class="tile" style="background:${reachable ? "var(--sage)" : "var(--apricot)"}"><span style="width:56px;height:56px;border-radius:18px;background:var(--card);display:flex;align-items:center;justify-content:center">${ic("grades", 28)}</span><div class="big">${reachable ? "On course for a 2:1" : "A 2:1 needs a rethink"}</div></section>
   <div class="grid g3">
     <section class="card"><span class="chip MST374" style="align-self:flex-start">MST374</span><div class="tbox"><table><tbody>${["TMA 01", "TMA 02", "TMA 03", "TMA 04"].map(t => gradeRow("MST374|" + t, t, mNeed == null ? "" : needTag(mNeed))).join("")}</tbody></table></div></section>
     <section class="card"><span class="chip M348" style="align-self:flex-start">M348</span><div class="tbox"><table><tbody>${m348T.map(t => gradeRow("M348|" + t, t, c348 >= 4 ? `<span class="muted">optional</span>` : "<strong>30+</strong>", 30)).join("")}${gradeRow("M348|EMA", "EMA", "<strong>70+</strong>", 70)}</tbody></table></div><div class="small">${c348 >= 4 ? `<span class="ok">4 TMAs at 30+ ✓</span>` : `${c348} of 4 TMAs at 30+`}</div></section>
     <section class="card"><span class="chip M248" style="align-self:flex-start">M248</span><div class="tbox"><table><tbody>${m248T.map(t => gradeRow("M248|" + t, t, c248 >= 4 ? `<span class="muted">optional</span>` : "<strong>30+</strong>", 30)).join("")}${gradeRow("M248|TMA 06", "TMA 06", needTag(t6Need))}${gradeRow("M248|Exam", "Exam", needTag(exNeed))}</tbody></table></div><div class="small">${c248 >= 4 ? `<span class="ok">4 TMAs at 30+ ✓</span>` : `${c248} of 4 TMAs at 30+`}</div></section>
   </div>
-  <details class="card"><summary style="cursor:pointer;font-weight:700">Show the maths</summary>
+  <details class="card" open><summary style="cursor:pointer;font-weight:700">Show the maths</summary>
     ${[["mst", "MST374 TMAs not marked yet"], ["ema", "M348 EMA"], ["m248", "M248 TMA 06 and exam"]].map(([k, l]) => `<label class="f">${l}: <span style="color:var(--ink);font-size:16px" id="wv-${k}">${wi[k]}</span><input type="range" min="40" max="100" value="${wi[k]}" data-wi="${k}"></label>`).join("")}
     <div class="tbox"><table><thead><tr><th>Module</th><th>Level</th><th>Credits</th><th>Grade</th><th>Points</th></tr></thead><tbody>
       ${FIXED.map(m => `<tr><td>${m.code}</td><td>${m.level}</td><td>${m.credits}</td><td>${GNAME[m.grade]}</td><td>${m.credits * m.grade * (m.level === 3 ? 2 : 1)}</td></tr>`).join("")}
       ${[["MST374", 3, predMST], ["M348", 3, predEMA], ["M248", 2, pred248]].map(([c, l, x]) => { const g = gradeOf(x); return `<tr><td><strong>${c}</strong></td><td>${l}</td><td>30</td><td>${g ? GNAME[g] : "Fail"} <span class="muted small">(${Math.round(x)})</span></td><td>${g ? 30 * g * (l === 3 ? 2 : 1) : "–"}</td></tr>`; }).join("")}
-      <tr><td colspan="4"><strong>${res.cls}</strong> (First ≤ 630, 2:1 ≤ 900, 2:2 ≤ 1170)</td><td><strong>${res.pts || "–"}</strong></td></tr></tbody></table></div></details>`;
+      <tr><td colspan="4"><strong>${res.cls}</strong> <span class="muted small">2:1 means 900 points or fewer, or up to 960 if at least 60 Level 3 credits are Grade 2 or better</span></td><td><strong>${res.pts || "–"}</strong></td></tr></tbody></table></div></details>`;
   $$("[data-score]").forEach(i => i.addEventListener("change", () => { const v = i.value.trim(); if (v === "") delete S.scores[i.dataset.score]; else S.scores[i.dataset.score] = Math.max(0, Math.min(100, +v)); S.today = null; invalidate(); save(); renderGrades(); }));
   $$("[data-wi]").forEach(r => { r.addEventListener("input", () => { $("#wv-" + r.dataset.wi).textContent = r.value; }); r.addEventListener("change", () => { S.whatIf[r.dataset.wi] = +r.value; save(); renderGrades(); const d = $("details"); if (d) d.open = true; }); });
 }
