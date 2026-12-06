@@ -42,12 +42,23 @@ function rebuildItems() {
     if (o) { if (o.cutoff) it.cutoff = o.cutoff; if (o.target) it.target = o.target; }
     else if (it.target && dl[it.module + "|" + it.tma]) it.target = dl[it.module + "|" + it.tma].target;
   }
+  // M248: reading and computer work waits until after Ramadan, then is done properly before TMA 06; TMA 03 and 04 get two days at most
+  const M248_STUDY_FROM = "2027-03-09";
+  for (const it of ITEMS) if (it.module === "M248" && (it.type === "read" || it.type === "computer" || (it.type === "tma" && it.tma === "TMA 06")) && !(it.not_before && it.not_before > M248_STUDY_FROM)) it.not_before = M248_STUDY_FROM;
   BYID = Object.fromEntries(ITEMS.map(i => [i.id, i]));
+  if (S.progress) {
+    const skip = new Set(minModeSkips()), two = 2 * tickPace();
+    for (const t of ["TMA 03", "TMA 04"]) {
+      const qs = ITEMS.filter(i => i.module === "M248" && i.tma === t && i.type === "tma" && !skip.has(i.id));
+      const tot = qs.reduce((a, i) => a + (i.minutes || 0), 0);
+      if (tot > two) qs.forEach(i => { i.minutes = Math.round(i.minutes * two / tot); });
+    }
+  }
 }
 function deadlines() {
   return PLAN.deadlines.map(d => Object.assign({}, d, S.deadlines[d.module + "|" + d.tma] || {})).sort((a, b) => a.cutoff < b.cutoff ? -1 : a.cutoff > b.cutoff ? 1 : 0);
 }
-const blocks = () => S.blocks || PLAN.blocks;
+const blocks = () => (S.blocks || PLAN.blocks).filter(b => b.off);
 const isDone = id => (S.progress[id] || 0) >= 0.999;
 const hasScore = key => S.scores[key] != null && S.scores[key] !== "";
 const submitted = key => { if (hasScore(key)) return true; const [m, t] = key.split("|"); return ITEMS.some(i => i.module === m && i.tma === t && i.finish && isDone(i.id)); };
@@ -74,22 +85,26 @@ function skipList() {
   for (const key of Object.keys(S.skippedTMAs || {})) if (S.skippedTMAs[key]) { const [m, t] = key.split("|"); ITEMS.filter(i => i.module === m && i.tma === t && i.type === "tma").forEach(i => s.add(i.id)); }
   return Array.from(s);
 }
-function factors() {
-  const f = Object.assign({}, DEFAULT_FACTOR);
-  for (const k of Object.keys(f)) {
-    const xs = (S.samples[k] || []).slice(-20).sort((a, b) => a - b);
-    if (xs.length >= 5) f[k] = Math.min(4, Math.max(0.5, xs[Math.floor(xs.length / 2)]));
-  }
-  return f;
+// the plan works in "planned minutes"; how much of it you get through on a normal day is learned from your ticks
+function factors() { return { read: 1, computer: 1, tma: 1 }; }
+function normalCap() { const st = Object.assign({}, P.DEFAULT_SETTINGS, S.settings, { dayMins: {} }); const xs = []; for (let i = 0, d = todayISO(); i < 28; i++, d = P.addDays(d, 1)) { const c = P.cap(d, st); if (c) xs.push(c); } xs.sort((a, b) => a - b); return xs.length ? xs[Math.floor(xs.length / 2)] : 420; }
+function tickPace() {
+  const by = {}, t = todayISO();
+  for (const l of S.log || []) { if (l.d >= t) continue; const it = BYID[l.id]; const b = l.b != null ? l.b : it ? it.minutes || 0 : 0; by[l.d] = (by[l.d] || 0) + b; }
+  const nc = normalCap();
+  const days = Object.keys(by).sort().filter(d => by[d] >= 60 && by[d] <= nc * 1.5).slice(-10).map(d => by[d]).sort((a, b) => a - b);
+  if (days.length < 3) return 240;
+  return Math.max(60, days[Math.floor(days.length / 2)]);
 }
+function paceRatio() { return tickPace() / normalCap(); }
 function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList() }, extra || {}); }
 function projectedState() {
   const st = engineState(); const prog = Object.assign({}, S.progress);
-  if (S.today) for (const e of S.today.entries) if (!e.done) P.applyEntry(prog, ITEMS, e, st.factor[BYID[e.id].type] || 1);
+  if (S.today) for (const e of S.today.entries) if (!e.done && !e.stretch) P.applyEntry(prog, ITEMS, e, st.factor[BYID[e.id].type] || 1);
   const last = Object.assign({}, S.lastStudied); if (S.today && S.today.module && S.today.entries.length) last[S.today.module] = S.today.date;
   return Object.assign(st, { progress: prog, lastStudied: last });
 }
-function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks() }, extra || {}); }
+function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio() }, extra || {}); }
 let _future = null;
 function futurePlan() { if (!_future) _future = P.plan(ITEMS, projectedState(), P.addDays(todayISO(), 1), planOpts({ end: "2027-07-31" })); return _future; }
 function invalidate() { _future = null; }
@@ -101,13 +116,27 @@ function finishDates(days) {
 }
 
 /* ---------------- today ---------------- */
+const planSig = () => JSON.stringify([S.deadlines, S.settings, S.minMode, S.skip, S.skippedTMAs, S.scores]);
 function ensureToday() {
   const t = todayISO();
-  if (S.today && S.today.date === t) return;
+  if (S.today && S.today.date === t && (S.today.sig === planSig() || S.today.entries.some(e => e.done) || S.today.sig === undefined)) { if (S.today.sig === undefined) { S.today.sig = planSig(); save(); } return; }
   const day = P.plan(ITEMS, engineState(), t, planOpts({ maxDays: 1 }))[0];
   S.today = { date: t, module: day ? day.module || null : null, kind: !day ? "done" : day.off ? "off" : day.free ? "free" : "work",
-    entries: day && day.entries ? day.entries.map(e => Object.assign(e, { done: false })) : [] };
+    entries: day && day.entries ? day.entries.map(e => Object.assign(e, { done: false })) : [], sig: planSig() };
+  addStretch();
   invalidate(); save();
+}
+// until Ramadan, two extra items go on the end of each study day; the plan never counts on them, so missing them never piles up
+const STRETCH_UNTIL = "2027-02-07";
+function addStretch() {
+  const T = S.today; if (!T || T.date > STRETCH_UNTIL || T.kind !== "work" || !T.entries.length) return;
+  const st = engineState(); let m = BYID[T.entries[T.entries.length - 1].id].module;
+  for (let k = 0; k < 2; k++) {
+    let e = P.nextEntry(ITEMS, st, m, T.entries, T.date);
+    if (!e) for (const m2 of MODS) { if (m2 === m) continue; e = P.nextEntry(ITEMS, st, m2, T.entries, T.date); if (e) { m = m2; break; } }
+    if (!e) break;
+    T.entries.push(Object.assign(e, { done: false, extra: true, stretch: true }));
+  }
 }
 function setDayLength(kind) {
   const t = todayISO(), base = P.cap(t, Object.assign({}, S.settings, { dayMins: {} })) || 420;
@@ -158,7 +187,7 @@ function untick(idx) {
 }
 function doNext() {
   const T = S.today; const m = T.module || pickModule();
-  const e = P.nextEntry(ITEMS, engineState(), m, T.entries.filter(x => !x.done));
+  const e = P.nextEntry(ITEMS, engineState(), m, T.entries.filter(x => !x.done), todayISO());
   if (!e) { toast("Nothing left in this module."); return; }
   if (T.entries.some(x => x.id === e.id && x.pFrom === e.pFrom && !x.done)) { toast("That's already on today's list."); return; }
   T.module = m; T.kind = "work"; T.entries.push(Object.assign(e, { done: false })); invalidate(); save(); render();
@@ -342,6 +371,7 @@ function thirtyCount(m, tmas) { return tmas.filter(t => (sc(m + "|" + t) || 0) >
 
 /* ---------------- icons ---------------- */
 const ICON = {
+  plan: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4M7 13h4M7 17h7"/>',
   today: '<path d="M3 12l9-8 9 8"/><path d="M5 10v10h14V10"/>', timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M9 2h6"/>',
   progress: '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>', calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   deadlines: '<path d="M12 22a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"/><path d="M12 8v5l3 2"/><path d="M5 3L2 6M19 3l3 3"/>', grades: '<path d="M2 9l10-5 10 5-10 5-10-5z"/><path d="M6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5"/>',
@@ -365,7 +395,7 @@ const statusHtml = (f, target, cutoff) => !f ? `<span class="muted">Not in the p
 const typeIcon = it => it.type === "read" ? "book" : it.type === "computer" ? "code" : it.finish ? "target" : "pen";
 
 /* ---------------- shell ---------------- */
-const TABS = [["today", "Today"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["progress", "Progress"], ["resources", "Resources"], ["settings", "Settings"]];
+const TABS = [["today", "Today"], ["plan", "Daily plan"], ["calendar", "Calendar"], ["deadlines", "Deadlines"], ["grades", "Grades"], ["progress", "Progress"], ["resources", "Resources"], ["settings", "Settings"]];
 let tab = "today";
 function renderSide() {
   $("#side").innerHTML = `<div class="brand"><span class="logo">${ic("book", 20, "var(--ink)")}</span>Study</div>
@@ -378,7 +408,7 @@ function render() {
   document.documentElement.dataset.theme = S.night ? "night" : "light"; applyTexture();
   $("#night").setAttribute("aria-pressed", S.night); $("#night").innerHTML = S.night ? `${ic("sun", 16)}Day mode` : `${ic("moon", 16)}Night mode`;
   renderSide();
-  ({ today: renderToday, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, settings: renderSettings })[tab]();
+  ({ today: renderToday, progress: renderProgress, calendar: renderCalendar, deadlines: renderDeadlines, grades: renderGrades, resources: renderResources, settings: renderSettings, plan: renderDailyPlan })[tab]();
   timerLoop();
 }
 let toastT = 0;
@@ -542,6 +572,32 @@ function renderProgress() {
   $("#view").insertAdjacentHTML("beforeend", `<details class="card fold"><summary><h2>Weekly review</h2></summary><div style="display:flex;flex-direction:column;gap:18px">${reviewHtml()}</div></details>`);
 }
 
+/* ---------------- Daily plan ---------------- */
+function renderDailyPlan() {
+  ensureToday();
+  const t = todayISO(), fut = futurePlan();
+  const all = [{ date: t, entries: S.today.entries, module: S.today.module, off: S.today.kind === "off" && !S.today.entries.length, today: true }].concat(fut);
+  const dls = deadlines(), aimOn = {}, cutOn = {};
+  for (const d of dls) { const k = d.module + "|" + d.tma; if (submitted(k) || (S.skippedTMAs || {})[k]) continue; (cutOn[d.cutoff] = cutOn[d.cutoff] || []).push(d); if (d.target && d.target !== d.cutoff) (aimOn[d.target] = aimOn[d.target] || []).push(d); }
+  const last = P.addDays(t, 120);
+  let html = `<h1>Daily plan</h1>`, wk = null;
+  for (const d of all) {
+    if (d.date > last) break;
+    const w = P.addDays(d.date, -((P.fromISO(d.date).getDay() + 6) % 7));
+    if (w !== wk) { if (wk) html += `</div></section>`; wk = w; html += `<section class="card"><h2>Week of ${nice(w, { day: "numeric", month: "long" })}</h2><div class="dp-list">`; }
+    const tags = (cutOn[d.date] || []).map(x => `<span class="tag" style="background:var(--rose)">${esc(x.module + " " + x.tma)} cut-off</span>`).concat((aimOn[d.date] || []).map(x => `<span class="tag" style="background:var(--butter)">aim: ${esc(x.module + " " + x.tma)}</span>`)).join(" ");
+    const mods = [...new Set((d.entries || []).map(e => BYID[e.id] && BYID[e.id].module).filter(Boolean))];
+    const lines = d.off ? [] : todaySummary((d.entries || []).filter(e => !e.stretch));
+    const plus = !d.today && !d.off && (d.entries || []).length && d.date <= STRETCH_UNTIL ? `<span class="tag" style="background:var(--mint)">+2 extra</span>` : "";
+    html += `<details class="dp-day${d.today ? " dp-today" : ""}"${d.today ? " open" : ""}><summary>
+      <span class="dp-date"><strong>${nice(d.date, { weekday: "short" })}</strong><span class="small muted">${nice(d.date, { day: "numeric", month: "short" })}</span></span>
+      <span class="dp-main">${d.off ? `<span class="muted">Day off</span>` : !lines.length ? `<span class="muted">Free</span>` : `${mods.map(m => `<span class="chip ${m}">${m}</span>`).join(" ")} <span>${esc(lines.join(" · "))}</span> ${plus}`}${tags ? `<span class="dp-tags">${tags}</span>` : ""}</span>
+    </summary>${(d.entries || []).length ? `<ul class="dp-items">${d.entries.map(e => `<li${e.done ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(entryLabel(e))}${e.stretch ? ` <span class="tag" style="background:var(--mint)">extra</span>` : ""}</li>`).join("")}</ul>` : ""}</details>`;
+  }
+  if (wk) html += `</div></section>`;
+  $("#view").innerHTML = html;
+}
+
 /* ---------------- Calendar ---------------- */
 let calMonth = null;
 function renderCalendar() {
@@ -576,7 +632,7 @@ function renderDeadlines() {
     const skipped = S.skippedTMAs[key];
     const st = sub ? `<span class="ok">Submitted ✓</span>` : skipped ? `<span class="muted">Skipped</span>` : statusHtml(f, d.target, d.cutoff);
     const canMin = DEFAULT_MINMODE[key] != null;
-    return `<tr><td><span class="chip ${d.module}">${d.module}</span></td><td><strong>${esc(d.tma)}</strong>${S.deadlines[key] ? ` <span class="tag mint">extended</span>` : ""}</td><td>${nice(d.cutoff)}</td><td>${sub || skipped ? "" : left < 0 ? "Passed" : left === 0 ? "Today" : left + " days"}</td><td>${st}</td>
+    return `<tr><td><span class="chip ${d.module}">${d.module}</span></td><td><strong>${esc(d.tma)}</strong>${S.deadlines[key] ? ` <span class="tag mint">extended</span>` : ""}</td><td>${nice(d.cutoff)}${S.deadlines[key] && S.deadlines[key].target && S.deadlines[key].target < d.cutoff && !sub ? `<div class="small muted">aim ${nice(d.target, { day: "numeric", month: "short" })}</div>` : ""}</td><td>${sub || skipped ? "" : left < 0 ? "Passed" : left === 0 ? "Today" : left + " days"}</td><td>${st}</td>
       <td>${canMin ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-min="${esc(key)}" ${S.minMode[key] ? "checked" : ""}> Aim for 30% only</label>` : ""}</td>
       <td><div class="row" style="flex-wrap:nowrap;gap:6px">${sub ? (hasScore(key) ? "" : `<button class="btn line" style="min-height:36px;padding:6px 12px" data-unsub="${esc(key)}">Undo</button>`) : `<button class="btn" style="min-height:36px;padding:6px 12px;background:var(--sage)" data-sub="${esc(key)}">Submitted</button><button class="btn line" style="min-height:36px;padding:6px 12px" data-ext="${esc(key)}">Extension</button>`}</div></td></tr>`;
   }).join("");
@@ -599,7 +655,8 @@ function extForm(key, idx) {
   f.innerHTML = `<h2>Extension: ${esc(key.replace("|", " "))}</h2><div class="small muted">Current cut-off ${nice(d.cutoff)}${S.deadlines[key] ? ` · original ${nice(PLAN.deadlines.find(z => z.module + "|" + z.tma === key).cutoff)}` : ""}</div>
     <div class="row"><label class="f">Date asked<input class="in" type="date" id="x-asked" value="${x.asked || ""}"></label>
     <label class="f">Status<select class="in" id="x-status"><option value="waiting">Waiting</option><option value="granted">Granted</option><option value="refused">Refused</option></select></label>
-    <label class="f">New cut-off<input class="in" type="date" id="x-date" value="${x.newDate || ""}"></label></div>
+    <label class="f">New cut-off<input class="in" type="date" id="x-date" value="${x.newDate || ""}"></label>
+    <label class="f">Aim to finish by<input class="in" type="date" id="x-aim" value="${x.aim || ""}"></label></div>
     <label class="f">Note<input class="in" id="x-note" value="${esc(x.note || "")}" placeholder="e.g. emailed tutor"></label>
     <div class="row"><button class="btn pri" id="x-save">Save</button><button class="btn" id="x-cancel">Cancel</button>${S.deadlines[key] ? `<button class="btn line" id="x-reset">Back to original date</button>` : ""}</div>
 `;
@@ -608,9 +665,9 @@ function extForm(key, idx) {
   $("#x-cancel").addEventListener("click", () => { f.hidden = true; });
   const rs = $("#x-reset"); if (rs) rs.addEventListener("click", () => { delete S.deadlines[key]; rebuildItems(); invalidate(); save(); renderDeadlines(); toast("Back to the original cut-off."); });
   $("#x-save").addEventListener("click", () => {
-    const rec = { key, asked: $("#x-asked").value, status: $("#x-status").value, newDate: $("#x-date").value, note: $("#x-note").value.trim() };
+    const rec = { key, asked: $("#x-asked").value, status: $("#x-status").value, newDate: $("#x-date").value, aim: $("#x-aim").value, note: $("#x-note").value.trim() };
     if (idx != null) S.extensions[idx] = rec; else S.extensions.push(rec);
-    if (rec.status === "granted" && rec.newDate) { S.deadlines[key] = { cutoff: rec.newDate, target: P.addDays(rec.newDate, -2) }; rebuildItems(); }
+    if (rec.status === "granted" && rec.newDate) { S.deadlines[key] = { cutoff: rec.newDate, target: rec.aim && rec.aim <= rec.newDate ? rec.aim : P.addDays(rec.newDate, -2) }; rebuildItems(); }
     invalidate(); save(); renderDeadlines(); toast(rec.status === "granted" && rec.newDate ? "Extension added. The plan has updated." : "Saved.");
   });
 }
@@ -1135,10 +1192,14 @@ function applySky() {
 }
 async function weather(force) {
   const loc = S.loc || { name: "Madinah", lat: 24.4672, lon: 39.6111 };
-  if (!force && S.wx && S.wx.key === loc.lat + "," + loc.lon && Date.now() - S.wx.t < 30 * 60000 && S.wx.d.daily && S.wx.d.daily.temperature_2m_max) { useWx(S.wx.d, loc); return; }
+  if (!force && S.wx && S.wx.key === loc.lat + "," + loc.lon && Date.now() - S.wx.t < 30 * 60000 && S.wx.d.hourly && S.wx.d.daily && S.wx.d.daily.temperature_2m_max) { useWx(S.wx.d, loc); return; }
+  const q = `latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation,precipitation_probability,is_day&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=2`;
+  const ok = d => d && d.current && d.current.temperature_2m != null && d.daily && d.daily.temperature_2m_max && d.daily.temperature_2m_max[0] != null;
   try {
-    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1`);
-    const d = await r.json(); S.wx = { key: loc.lat + "," + loc.lon, t: Date.now(), d }; save(); useWx(d, loc);
+    let d = null;
+    try { const r = await fetch("https://api.open-meteo.com/v1/forecast?models=ukmo_seamless&" + q); d = await r.json(); } catch (e) { d = null; }
+    if (!ok(d)) { const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q); d = await r.json(); }
+    S.wx = { key: loc.lat + "," + loc.lon, t: Date.now(), d }; save(); useWx(d, loc);
   } catch (e) { if (S.wx) useWx(S.wx.d, loc); else applySky(); }
 }
 function useWx(d, loc) {
@@ -1148,7 +1209,15 @@ function useWx(d, loc) {
   WX = { kind: wxKind(c.weather_code, c.temperature_2m, c.is_day), phase: phaseOf(now, rise, set), temp: Math.round(c.temperature_2m) };
   const w = $("#wx"); w.innerHTML = `${ic(WX.kind === "rain" || WX.kind === "storm" ? "coffee" : WX.phase === "night" ? "moon" : "sun", 14)} ${esc((loc.name || "").split(",")[0])} · ${WX.temp}° · ${WX_LABEL[WX.kind]}`; w.style.display = "inline-flex"; w.style.gap = "6px"; w.style.alignItems = "center"; w.hidden = false;
   const dl = d.daily || {};
-  WX.fc = dl.temperature_2m_max ? { code: dl.weather_code[0], hi: Math.round(dl.temperature_2m_max[0]), lo: Math.round(dl.temperature_2m_min[0]), rain: dl.precipitation_probability_max ? dl.precipitation_probability_max[0] : null } : null;
+  WX.fc = dl.temperature_2m_max ? { code: dl.weather_code[0], hi: Math.round(dl.temperature_2m_max[0]), lo: Math.round(dl.temperature_2m_min[0]), rain: dl.precipitation_probability_max && dl.precipitation_probability_max[0] != null ? dl.precipitation_probability_max[0] : null, mm: dl.precipitation_sum ? dl.precipitation_sum[0] || 0 : 0 } : null;
+  const hr = d.hourly; WX.hours = null;
+  if (hr && hr.time) {
+    const nowLocal = new Date(now + off).toISOString().slice(0, 13), today = nowLocal.slice(0, 10);
+    WX.hours = hr.time.map((t, i) => ({ t: Math.round(hr.temperature_2m[i]), time: t, code: hr.weather_code[i], day: hr.is_day ? hr.is_day[i] : 1, p: hr.precipitation_probability ? hr.precipitation_probability[i] : null, mm: hr.precipitation ? hr.precipitation[i] : 0 }))
+      .filter(x => x.time.slice(0, 13) >= nowLocal && x.time.slice(0, 10) === today && x.t != null && !isNaN(x.t))
+      .map(x => ({ h: x.time.slice(11, 13) === "00" ? "12am" : (+x.time.slice(11, 13) % 12 || 12) + (+x.time.slice(11, 13) < 12 ? "am" : "pm"), t: x.t, code: x.code, day: x.day, rain: x.p != null && x.p >= 20 ? x.p + "%" : x.mm >= 0.1 ? "rain" : "" }));
+    if (!WX.hours.length) WX.hours = null;
+  }
   applySky(); morningWx();
 }
 
@@ -1156,24 +1225,48 @@ function useWx(d, loc) {
 function fcText(fc) {
   if (!fc) return "";
   const c = fc.code, label = c >= 95 ? "Thunderstorms" : (c >= 51 && c <= 67) || (c >= 80 && c <= 82) ? "Rain" : (c >= 71 && c <= 77) || c === 85 || c === 86 ? "Snow" : c === 45 || c === 48 ? "Foggy" : c === 3 ? "Cloudy" : c === 2 ? "Partly cloudy" : c === 1 ? "Mostly sunny" : "Sunny";
-  return `${label} · high ${fc.hi}° · low ${fc.lo}°${fc.rain != null ? ` · ${fc.rain}% chance of rain` : ""}`;
+  return `${label} · high ${fc.hi}° · low ${fc.lo}°${fc.rain != null ? ` · ${fc.rain}% chance of rain` : fc.mm > 0.2 && !/Rain|Thunder/.test(label) ? " · some rain" : ""}`;
 }
-function morningWx() { const el = $("#mo-wx"); if (el && WX && WX.fc) { el.textContent = fcText(WX.fc); $("#mo-wxc").hidden = false; } }
+function todaySummary(entries) {
+  const groups = [], byKey = {};
+  const add = (key, mod, make) => { if (!byKey[key]) { byKey[key] = { mod, make, nums: [], lo: Infinity, hi: -Infinity, text: null }; groups.push(byKey[key]); } return byKey[key]; };
+  const range = (a, b) => a === b ? `${a}` : `${a}–${b}`;
+  const plural = w => w.endsWith("y") ? w.slice(0, -1) + "ies" : w + "s";
+  for (const e of entries) {
+    const it = BYID[e.id]; if (!it) continue; let m;
+    if (it.type === "read" && (e.pFrom || it.p_from)) {
+      const name = it.title.split(",")[0], g = add(it.module + "|r|" + name, it.module, g => `${name}, ${g.lo === g.hi ? "page" : "pages"} ${range(g.lo, g.hi)}`);
+      g.lo = Math.min(g.lo, e.pFrom || it.p_from); g.hi = Math.max(g.hi, e.pTo || it.p_to || it.p_from);
+    } else if (it.type === "computer" && (m = it.title.match(/^(Computer Book \w+) Chapter (\d+)/))) {
+      const g = add(it.module + "|cb|" + m[1], it.module, g => `${m[1]}, ${g.nums.length > 1 ? "chapters" : "chapter"} ${g.nums.length > 1 ? range(g.nums[0], g.nums[g.nums.length - 1]) : g.nums[0]}`); if (!g.nums.includes(+m[2])) g.nums.push(+m[2]);
+    } else if (it.type === "computer" && (m = it.title.match(/^(.*?)\s(\d+\.\d+)/))) {
+      const word = m[1], g = add(it.module + "|c|" + word, it.module, g => g.nums.length > 1 ? `${plural(word)} ${g.nums[0]}–${g.nums[g.nums.length - 1]}` : `${word} ${g.nums[0]}`); if (!g.nums.includes(m[2])) g.nums.push(m[2]);
+    } else if (it.type === "tma" && (m = it.title.match(/^(TMA \d+): Question (\d+)/))) {
+      const t = m[1], g = add(it.module + "|t|" + t, it.module, g => { const n = g.nums.slice().sort((a, b) => a - b); const consec = n.every((x, i) => !i || x === n[i - 1] + 1); return `${t}, ${n.length > 1 && consec ? `Q${n[0]}–Q${n[n.length - 1]}` : n.map(x => "Q" + x).join(", ")}`; }); if (!g.nums.includes(+m[2])) g.nums.push(+m[2]);
+    } else {
+      const label = entryLabel(e).replace(/\s*\(.*$/, ""); const g = add(it.module + "|o|" + label, it.module, () => label);
+    }
+  }
+  const mods = new Set(groups.map(g => g.mod));
+  return groups.map(g => (mods.size > 1 ? g.mod + " · " : "") + g.make(g));
+}
+function wxIcon(code, day) { return code >= 95 ? "⛈" : (code >= 51 && code <= 67) || (code >= 80 && code <= 82) ? "🌧" : (code >= 71 && code <= 77) || code === 85 || code === 86 ? "❄" : code === 45 || code === 48 ? "🌫" : code === 3 ? "☁" : code === 2 ? (day ? "⛅" : "☁") : day ? "☀" : "☾"; }
+function hoursHtml(hours) { return hours.map(x => `<div class="mo-hr"><span class="small muted">${x.h}</span><span class="mo-ic">${wxIcon(x.code, x.day)}</span><strong>${x.t}°</strong>${x.rain ? `<span class="small" style="color:#4F78B5">${x.rain}</span>` : ""}</div>`).join(""); }
+function morningWx() { const el = $("#mo-wx"); if (el && WX && WX.fc) { el.textContent = fcText(WX.fc); $("#mo-wxc").hidden = false; const hr = $("#mo-hours"); if (hr && WX.hours) hr.innerHTML = hoursHtml(WX.hours); } }
 function showMorning(auto) {
   ensureToday();
-  const T = S.today, q = quoteFor(), st = streak(), h = new Date().getHours();
-  const first = T.entries.find(e => !e.done) || T.entries[0];
-  const task = T.kind === "off" ? "Day off" : first ? `${BYID[first.id].module} · ${entryLabel(first)}` : "Nothing planned today";
+  const T = S.today, q = quoteFor(), h = new Date().getHours();
+  const lines = T.kind === "off" && !T.entries.length ? ["Day off"] : T.entries.length ? todaySummary(T.entries) : ["Nothing planned today"];
+  const mods = [...new Set(T.entries.map(e => BYID[e.id] && BYID[e.id].module).filter(Boolean))];
   const next = deadlines().filter(d => !submitted(d.module + "|" + d.tma) && d.cutoff >= todayISO())[0];
   const el = $("#morning");
   el.innerHTML = `<div class="mo-in">
     <div class="mo-top">${h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"} · ${nice(todayISO(), { weekday: "long", day: "numeric", month: "long" })}</div>
-    <blockquote class="mo-q">“${esc(q.q)}”</blockquote><div class="mo-s">${esc(q.s)}</div>
+    <blockquote class="mo-q" style="--qs:${q.q.length < 60 ? 80 : q.q.length < 110 ? 62 : 48}px">“${esc(q.q)}”</blockquote><div class="mo-s">${esc(q.s)}</div>
     <div class="mo-grid">
-      <div class="mo-card" style="background:var(--lilac)"><span class="small muted">Today</span><strong>${esc(task)}</strong></div>
-      ${next ? `<div class="mo-card" style="background:var(--butter)"><span class="small muted">Next deadline</span><strong>${esc(next.module + " " + next.tma)} · ${nice(next.cutoff, { day: "numeric", month: "short" })}</strong></div>` : ""}
-      ${st > 0 ? `<div class="mo-card" style="background:var(--rose)"><span class="small muted">Streak</span><strong>${st} day${st === 1 ? "" : "s"} in a row</strong></div>` : ""}
-      <div class="mo-card" id="mo-wxc" style="background:var(--sky)"${WX && WX.fc ? "" : " hidden"}><span class="small muted">${esc(((S.loc || {}).name || "Madinah").split(",")[0])} today</span><strong id="mo-wx">${WX && WX.fc ? esc(fcText(WX.fc)) : "…"}</strong></div>
+      <div class="mo-card" style="background:var(--lilac)"><span class="small muted">Today${mods.length === 1 ? " · " + mods[0] : ""}</span><ul class="mo-list">${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul></div>
+      ${next ? (() => { const dl = P.daysBetween(todayISO(), next.cutoff); return `<div class="mo-card" style="background:var(--butter)"><span class="small muted">Next deadline</span><strong>${esc(next.module + " " + next.tma)} · ${nice(next.cutoff, { day: "numeric", month: "short" })}</strong><span class="mo-big">${dl === 0 ? "Due today" : dl + (dl === 1 ? " day left" : " days left")}</span></div>`; })() : ""}
+      <div class="mo-card mo-wide" id="mo-wxc" style="background:var(--sky)"${WX && WX.fc ? "" : " hidden"}><span class="small muted">${esc(((S.loc || {}).name || "Madinah").split(",")[0])} today · Met Office</span><strong id="mo-wx">${WX && WX.fc ? esc(fcText(WX.fc)) : ""}</strong><div class="mo-hours" id="mo-hours">${WX && WX.hours ? hoursHtml(WX.hours) : ""}</div></div>
     </div>
     <button class="btn pri mo-go" id="mo-go">Let's go</button></div>`;
   el.hidden = false; requestAnimationFrame(() => el.classList.add("show"));
@@ -1195,7 +1288,14 @@ function maybeWeekly() {
 }
 
 /* ---------------- start ---------------- */
-load(); applyPreDone(); rebuildItems();
+load(); applyPreDone();
+if (!S.mig1218 && S.deadlines && S.deadlines["M348|TMA 02"] && S.deadlines["M348|TMA 02"].cutoff === "2026-12-08") {
+  S.deadlines["M348|TMA 02"] = { cutoff: "2026-12-18", target: "2026-12-15" };
+  S.extensions = (S.extensions || []).concat({ key: "M348|TMA 02", asked: "2026-12-06", status: "granted", newDate: "2026-12-18", aim: "2026-12-15", note: "" });
+  for (const d of ["2026-12-06", "2026-12-07", "2026-12-08"]) if (S.settings.dayMins && S.settings.dayMins[d] === 960) delete S.settings.dayMins[d];
+  S.mig1218 = true; if (S.today && !S.today.entries.some(e => e.done)) S.today = null; save();
+}
+rebuildItems();
 $("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); applySky(); });
 addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(applySky, 200); });
 setInterval(() => weather(), 15 * 60000);

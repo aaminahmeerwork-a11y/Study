@@ -85,114 +85,105 @@
   }
 
   /* plan(): simulate from `start` and return days.
-     state = { progress: {id: fraction}, factor: {module: x}, lastStudied: {module: iso} } */
+     Deadline-first: always works on whatever is due soonest (by its aim date), fills every study day,
+     and gives a day more (up to 1.5x) when the work left before an aim date won't fit otherwise.
+     state = { progress: {id: fraction}, factor: {type: x}, skip: [ids] }
+     opts = { settings, blocks (only "off" blocks are used), paceRatio, end, maxDays } */
   function plan(items, state, start, opts) {
     opts = opts || {};
     const st = Object.assign({}, DEFAULT_SETTINGS, opts.settings || {});
-    const end = opts.end || "2027-05-31";
+    const end = opts.end || "2027-07-31";
     const maxDays = opts.maxDays || 400;
+    const ratio = opts.paceRatio || 1;
     const ch = chains(items);
     const progress = normProgress(items, state.progress, state.skip);
     const ff = it => { const f = state.factor || {}; return f[it.type] || f[it.module] || 1; };
-    const factor = ff;
-    const cursors = {}; const last = {};
-    MODULES.forEach(m => {
-      cursors[m] = initCursor(ch[m], 0, progress, ff);
-      last[m] = (state.lastStudied || {})[m] || addDays(start, -3);
-    });
-    // cumulative capacity for quick range sums
     const capCache = {};
-    const capOf = s => (s in capCache ? capCache[s] : (capCache[s] = cap(s, st)));
-    function capRange(a, b) { let t = 0, x = a, n = 0; while (x <= b && n < 500) { t += capOf(x); x = addDays(x, 1); n++; } return t; }
+    const capOf = s => (s in capCache ? capCache[s] : (capCache[s] = Math.round(cap(s, st) * ratio)));
+    const offBlock = d => (opts.blocks || []).some(b => b.off && b.to && d >= b.from && d <= b.to);
 
-    // fixed module blocks: date ranges first, then "until this TMA is finished" blocks in order
-    const blocks = opts.blocks || [];
-    const finIdx = {};
-    for (const m of MODULES) ch[m].forEach((it, i) => { if (it.finish) finIdx[m + "|" + it.tma] = i; });
-    const finDone = key => { const [m] = key.split("|"); const i = finIdx[key]; return i == null || cursors[m].i > i || (progress[ch[m][i].id] || 0) >= 0.999; };
-    function blockFor(d) {
-      for (const b of blocks) if (b.to && d >= b.from && d <= b.to) return b;
-      for (const b of blocks) if (b.until && (!b.from || d >= b.from) && !finDone(b.until)) return b;
-      return null;
+    // remaining work per item
+    const R = {};
+    for (const m of MODULES) for (const it of ch[m]) {
+      if (it.type === "marker") continue;
+      const f = progress[it.id] || 0; if (f >= 0.999) continue;
+      const cur = { remMin: 0, pageFrom: null, started: false }; setItem(cur, it, f, ff(it));
+      if (cur.remMin > 0.5) R[it.id] = cur;
     }
-    const usable = (m, d) => { const cur = cursors[m], list = ch[m];
-      while (cur.i < list.length && list[cur.i].type === "marker") advance(cur, list, progress, ff);
-      return cur.i < list.length && !(list[cur.i].not_before && list[cur.i].not_before > d); };
+    // each item's aim date = the aim of the next TMA/EMA it leads up to
+    const aim = {};
+    for (const m of MODULES) { let next = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) next = it.target; aim[it.id] = next; } }
+    const isFree = (it, d) => R[it.id] && !(it.not_before && it.not_before > d);
+    const nextOf = (m, d) => { for (const it of ch[m]) if (R[it.id]) { if (isFree(it, d)) return it; if (!(it.not_before && it.not_before > d)) return null; } return null; };
+    // how much harder today needs to be so every aim date still fits
+    function boost(d) {
+      const byAim = {};
+      for (const m of MODULES) for (const it of ch[m]) if (R[it.id]) {
+        const a = aim[it.id] < d ? d : aim[it.id];
+        if (it.not_before && it.not_before > a) continue;
+        byAim[a] = (byAim[a] || 0) + R[it.id].remMin;
+      }
+      let need = 0, worst = 1, capSum = 0, x = d;
+      for (const a of Object.keys(byAim).sort()) {
+        need += byAim[a];
+        while (x <= a) { capSum += offBlock(x) ? 0 : capOf(x); x = addDays(x, 1); }
+        if (capSum > 0) worst = Math.max(worst, need / capSum); else if (need > 0) worst = Math.max(worst, 1.5);
+      }
+      return Math.min(1.5, worst);
+    }
 
     const days = [];
-    let d = start;
+    let d = start, prevMod = null;
     for (let n = 0; n < maxDays && d <= end; n++, d = addDays(d, 1)) {
-      if (!MODULES.some(m => cursors[m].i < ch[m].length)) break;
-      const c = capOf(d);
-      if (c === 0) { days.push({ date: d, off: true, entries: [] }); continue; }
-      const blk = blockFor(d);
-      if (blk && blk.off) { days.push({ date: d, off: true, flight: true, entries: [] }); continue; }
-      let best = blk && blk.module && usable(blk.module, d) ? { m: blk.module, score: 99, dl: d, forced: true } : null;
-      for (const m of (best ? [] : MODULES)) {
-        const cur = cursors[m], list = ch[m];
-        // skip markers at the cursor
-        while (cur.i < list.length && list[cur.i].type === "marker") advance(cur, list, progress, ff);
-        if (cur.i >= list.length) continue;
-        const nb = list[cur.i].not_before;
-        if (nb && nb > d) continue;
-        let need = 0, dl = null;
-        for (let i = cur.i; i < list.length; i++) {
-          const it = list[i];
-          need += i === cur.i ? cur.remMin : (progress[it.id] || 0) >= 0.999 ? 0 : (it.minutes || 0) * ff(it);
-          if (it.target) { dl = it.target; break; }
+      if (!Object.keys(R).length) break;
+      const c0 = capOf(d);
+      if (c0 === 0 || offBlock(d)) { days.push({ date: d, off: true, entries: [] }); continue; }
+      const c = Math.round(c0 * boost(d));
+      let left = c; const entries = [], used = {};
+      while (left > 0) {
+        let pick = null;
+        for (const m of MODULES) {
+          const it = nextOf(m, d); if (!it) continue;
+          const a = aim[it.id];
+          if (!pick || a < pick.a || (a === pick.a && m === prevMod)) pick = { m, it, a };
         }
-        if (!dl) dl = end;
-        const avail = Math.max(1, capRange(d, dl < d ? d : dl));
-        const ratio = need / avail;
-        const gap = daysBetween(last[m], d);
-        const score = ratio * (daysBetween(d, dl) <= 14 ? 1.5 : 1) + (gap >= 6 ? 0.15 : 0) + (dl <= d ? 5 : 0); // a target that is today or passed comes first
-        if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && dl < best.dl)) best = { score, m, dl };
-      }
-      if (!best) { days.push({ date: d, free: true, entries: [] }); continue; }
-      const m = best.m, list = ch[m], cur = cursors[m];
-      let left = c; const entries = [];
-      while (left > 0 && cur.i < list.length) {
-        const it = list[cur.i];
-        if (it.type === "marker") { advance(cur, list, progress, ff); continue; }
-        if (it.not_before && it.not_before > d) break;
-        const need = cur.remMin;
+        if (!pick) break;
+        const it = pick.it, cur = R[it.id], need = cur.remMin;
         if (need <= left + 10) {
           const e = { id: it.id, mins: Math.max(1, Math.round(need)), part: cur.started ? "rest" : "all" };
           if (cur.pageFrom != null) { e.pFrom = cur.pageFrom; e.pTo = it.p_to; }
-          entries.push(e); left -= need;
-          advance(cur, list, progress, ff);
-          if (blk && blk.stopAtFinish && it.finish) break;
+          entries.push(e); left -= need; used[pick.m] = (used[pick.m] || 0) + need; delete R[it.id]; prevMod = pick.m;
         } else {
           if (left < 30) break;
           if (cur.pageFrom != null) {
-            const tot = it.p_to - cur.pageFrom + 1, mpp = need / tot;
-            const can = Math.floor(left / mpp);
+            const tot = it.p_to - cur.pageFrom + 1, mpp = need / tot, can = Math.floor(left / mpp);
             if (can < 2 || can >= tot) break;
             entries.push({ id: it.id, mins: Math.round(can * mpp), part: "pages", pFrom: cur.pageFrom, pTo: cur.pageFrom + can - 1 });
-            cur.pageFrom += can; cur.remMin -= can * mpp; cur.started = true; left -= can * mpp;
-            break;
+            cur.pageFrom += can; cur.remMin -= can * mpp; cur.started = true; used[pick.m] = (used[pick.m] || 0) + can * mpp; left = 0;
           } else {
             entries.push({ id: it.id, mins: Math.round(left), part: cur.started ? "continue" : "start" });
-            cur.remMin -= left; cur.started = true; left = 0;
+            cur.remMin -= left; cur.started = true; used[pick.m] = (used[pick.m] || 0) + left; left = 0;
           }
+          prevMod = pick.m;
         }
       }
-      last[m] = d;
-      days.push({ date: d, module: m, entries, cap: c, used: Math.round(c - left) });
+      if (!entries.length) { days.push({ date: d, free: true, entries: [] }); continue; }
+      const mods = Object.keys(used).sort((a, b) => used[b] - used[a]);
+      days.push({ date: d, module: mods[0], modules: mods, entries, cap: c, used: Math.round(c - left), boosted: c > c0 + 5 });
     }
     return days;
   }
 
   // the next piece of work in a module after today's entries (for "Do the next one")
-  function nextEntry(items, state, module, afterEntries) {
+  function nextEntry(items, state, module, afterEntries, date) {
     const ch = chains(items)[module];
     const progress = normProgress(items, state.progress, state.skip);
     const ff = it => { const f = state.factor || {}; return f[it.type] || f[it.module] || 1; };
     for (const e of afterEntries || []) { const it = items.find(x => x.id === e.id); applyEntry(progress, items, e, it ? ff(it) : 1); }
-    const cur = initCursor(ch, 0, progress, ff);
-    while (cur.i < ch.length && ch[cur.i].type === "marker") advance(cur, ch, progress, ff);
-    if (cur.i >= ch.length) return null;
-    const it = ch[cur.i];
+    const d = date || toISO(new Date());
+    const it = ch.find(x => x.type !== "marker" && (progress[x.id] || 0) < 0.999 && !(x.not_before && x.not_before > d));
+    if (!it) return null;
+    const cur = { remMin: 0, pageFrom: null, started: false }; setItem(cur, it, progress[it.id] || 0, ff(it));
     const e = { id: it.id, mins: Math.max(1, Math.round(cur.remMin)), part: cur.started ? "rest" : "all", extra: true };
     if (cur.pageFrom != null) { e.pFrom = cur.pageFrom; e.pTo = it.p_to; }
     return e;
