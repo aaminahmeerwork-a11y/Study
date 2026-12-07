@@ -99,7 +99,20 @@
     const progress = normProgress(items, state.progress, state.skip);
     const ff = it => { const f = state.factor || {}; return f[it.type] || f[it.module] || 1; };
     const capCache = {};
-    const capOf = s => (s in capCache ? capCache[s] : (capCache[s] = Math.round(cap(s, st) * ratio)));
+    const baseCap = s => (s in capCache ? capCache[s] : (capCache[s] = Math.round(cap(s, st) * ratio)));
+    // one-off days off: that day's work is spread over the 3 study days before and the 3 after it
+    const spreadAdd = {};
+    for (const off of (opts.spreadOff || [])) {
+      if (off < start) continue;
+      const lost = Math.round(cap(off, Object.assign({}, st, { skipDates: (st.skipDates || []).filter(x => x !== off) })) * ratio);
+      if (!lost) continue;
+      const before = [], after = [];
+      for (let x = addDays(off, -1), g = 0; before.length < 3 && x >= start && g < 21; x = addDays(x, -1), g++) if (baseCap(x)) before.push(x);
+      for (let x = addDays(off, 1), g = 0; after.length < 6 - before.length && g < 30; x = addDays(x, 1), g++) if (baseCap(x)) after.push(x);
+      const tgt = before.concat(after); if (!tgt.length) continue;
+      for (const x of tgt) spreadAdd[x] = (spreadAdd[x] || 0) + Math.round(lost / tgt.length);
+    }
+    const capOf = s => { const c = baseCap(s); return c ? c + (spreadAdd[s] || 0) : 0; };
     const offBlock = d => (opts.blocks || []).some(b => b.off && b.to && d >= b.from && d <= b.to);
 
     // remaining work per item
@@ -116,6 +129,21 @@
     const isFree = (it, d) => R[it.id] && !(it.not_before && it.not_before > d);
     const nextOf = (m, d) => { for (const it of ch[m]) if (R[it.id]) { if (isFree(it, d)) return it; if (!(it.not_before && it.not_before > d)) return null; } return null; };
     // how much harder today needs to be so every aim date still fits
+    function rate(d) {
+      const byAim = {};
+      for (const m of MODULES) for (const it of ch[m]) if (R[it.id]) {
+        const a = aim[it.id] < d ? d : aim[it.id];
+        if (it.not_before && it.not_before > a) continue;
+        byAim[a] = (byAim[a] || 0) + R[it.id].remMin;
+      }
+      let need = 0, worst = 0, capSum = 0, x = d;
+      for (const a of Object.keys(byAim).sort()) {
+        need += byAim[a];
+        while (x <= a) { capSum += offBlock(x) ? 0 : capOf(x); x = addDays(x, 1); }
+        if (capSum > 0) worst = Math.max(worst, need / capSum); else if (need > 0) worst = Math.max(worst, 99);
+      }
+      return worst;
+    }
     function boost(d) {
       const byAim = {};
       for (const m of MODULES) for (const it of ch[m]) if (R[it.id]) {
@@ -138,11 +166,18 @@
       if (!Object.keys(R).length) break;
       const c0 = capOf(d);
       if (c0 === 0 || offBlock(d)) { days.push({ date: d, off: true, entries: [] }); continue; }
-      const c = Math.round(c0 * boost(d));
+      let c;
+      if (opts.spread) {
+        // just what the aim dates need (plus a margin), never less than the floor or more than the cap
+        const want = c0 * rate(d) * (opts.margin || 1.15);
+        c = Math.round(Math.max(opts.floor || 0, Math.min(opts.capMax || 1e9, want)));
+      } else c = Math.round(c0 * boost(d));
+      const excl = opts.exclusive && d >= opts.exclusive.from && d <= opts.exclusive.to ? opts.exclusive.module : null;
       let left = c; const entries = [], used = {};
       while (left > 0) {
         let pick = null;
         for (const m of MODULES) {
+          if (excl && m !== excl) continue;
           const it = nextOf(m, d); if (!it) continue;
           const a = aim[it.id];
           if (!pick || a < pick.a || (a === pick.a && m === prevMod)) pick = { m, it, a };

@@ -45,6 +45,11 @@ function rebuildItems() {
   // M248: reading and computer work waits until after Ramadan, then is done properly before TMA 06; TMA 03 and 04 get two days at most
   const M248_STUDY_FROM = "2027-03-09";
   for (const it of ITEMS) if (it.module === "M248" && (it.type === "read" || it.type === "computer" || (it.type === "tma" && it.tma === "TMA 06")) && !(it.not_before && it.not_before > M248_STUDY_FROM)) it.not_before = M248_STUDY_FROM;
+  const exd = dl["M248|Exam"];
+  if (exd && exd.cutoff) for (const it of ITEMS) {
+    if (/^M248-EXREV/.test(it.id)) it.not_before = P.addDays(exd.cutoff, -8);
+    if (it.id === "M248-EXAM") it.not_before = P.addDays(exd.cutoff, -1);
+  }
   BYID = Object.fromEntries(ITEMS.map(i => [i.id, i]));
   if (S.progress) {
     const skip = new Set(minModeSkips()), two = 2 * tickPace();
@@ -104,7 +109,11 @@ function projectedState() {
   const last = Object.assign({}, S.lastStudied); if (S.today && S.today.module && S.today.entries.length) last[S.today.module] = S.today.date;
   return Object.assign(st, { progress: prog, lastStudied: last });
 }
-function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio() }, extra || {}); }
+// each day gets what the aim dates need (+15%), at least 3 hours and at most 5 hours of planned work;
+// the last week before the M248 exam is M248 revision only
+const DAY_FLOOR = 180, DAY_CAP = 300;
+function m248Week() { const ex = deadlines().find(d => d.module === "M248" && d.tma === "Exam"); if (!ex) return null; return { from: P.addDays(ex.cutoff, -8), to: P.addDays(ex.cutoff, -1), module: "M248" }; }
+function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio(), spreadOff: (S.settings.skipDates || []).slice(), spread: true, floor: DAY_FLOOR, capMax: DAY_CAP, margin: 1.15, exclusive: m248Week() }, extra || {}); }
 let _future = null;
 function futurePlan() { if (!_future) _future = P.plan(ITEMS, projectedState(), P.addDays(todayISO(), 1), planOpts({ end: "2027-07-31" })); return _future; }
 function invalidate() { _future = null; }
@@ -614,7 +623,7 @@ function calDayHtml(d) {
   return `<h2>${nice(d, { weekday: "long", day: "numeric", month: "long" })}</h2>${tags ? `<div class="row" style="gap:6px">${tags}</div>` : ""}
     ${off ? `<p class="muted" style="margin:0">Day off</p>` : !entries.length ? `<p class="muted" style="margin:0">${past ? "Nothing ticked off" : "Nothing planned"}</p>` : `
     ${past ? `<div class="small muted">What you ticked off</div>` : ""}<div class="cal-sum">${lines.map(l => `<div>${esc(l)}</div>`).join("")}</div>
-    <ul class="cal-list">${main.map(e => `<li${e.done && !past ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(past ? BYID[e.id].title : entryLabel(e))}</li>`).join("")}${extra.map(e => `<li${e.done ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(entryLabel(e))} <span class="tag" style="background:var(--mint)">extra</span></li>`).join("")}</ul>
+    <ul class="cal-list">${main.map(e => `<li${e.done ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(past ? BYID[e.id].title : entryLabel(e))}</li>`).join("")}${extra.map(e => `<li${e.done ? ' class="muted" style="text-decoration:line-through"' : ""}>${esc(BYID[e.id].module)} · ${esc(entryLabel(e))} <span class="tag" style="background:var(--mint)">extra</span></li>`).join("")}</ul>
     ${showExtra ? `<div class="small"><span class="tag" style="background:var(--mint)">+2 extra</span> added on the day</div>` : ""}`}`;
 }
 function renderCalendar() {
