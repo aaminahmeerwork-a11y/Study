@@ -128,11 +128,24 @@ function finishDates(days) {
 const planSig = () => JSON.stringify([S.deadlines, S.settings, S.minMode, S.skip, S.skippedTMAs, S.scores]);
 function ensureToday() {
   const t = todayISO();
+  // put back anything ticked today that has gone missing from today's list
+  if (S.today && S.today.date === t) {
+    const have = new Set(S.today.entries.filter(e => e.done).map(e => e.id + "|" + (e.pFrom || "")));
+    const seen = new Set(S.today.entries.map(e => e.id));
+    const back = (S.log || []).filter(l => l.d === t && BYID[l.id] && !seen.has(l.id)).map(l => ({ id: l.id, mins: l.b != null ? l.b : BYID[l.id].minutes || 0, part: "all", done: true, doneAt: l.t, fromLog: true }));
+    if (back.length) { S.today.entries = back.concat(S.today.entries); if (S.today.kind !== "work") S.today.kind = "work"; save(); }
+  }
   if (S.today && S.today.date === t && (S.today.sig === planSig() || S.today.entries.some(e => e.done) || S.today.sig === undefined)) { if (S.today.sig === undefined) { S.today.sig = planSig(); save(); } return; }
+  // anything already ticked today always stays on today's list, even when the list is rebuilt
+  const kept = S.today && S.today.date === t ? S.today.entries.filter(e => e.done)
+    : (S.log || []).filter(l => l.d === t && BYID[l.id]).map(l => ({ id: l.id, mins: l.b != null ? l.b : BYID[l.id].minutes || 0, part: "all", done: true, doneAt: l.t, fromLog: true }));
   const day = P.plan(ITEMS, engineState(), t, planOpts({ maxDays: 1 }))[0];
-  S.today = { date: t, module: day ? day.module || null : null, kind: !day ? "done" : day.off ? "off" : day.free ? "free" : "work",
-    entries: day && day.entries ? day.entries.map(e => Object.assign(e, { done: false })) : [], sig: planSig() };
-  addStretch();
+  let fresh = day && day.entries ? day.entries.map(e => Object.assign(e, { done: false })) : [];
+  if (kept.length && day && day.cap) { let room = day.cap - kept.reduce((a, e) => a + (e.mins || 0), 0); fresh = fresh.filter(e => { if (room <= 0) return false; room -= e.mins; return true; }); }
+  S.today = { date: t, module: day ? day.module || null : kept.length ? BYID[kept[0].id].module : null, kind: !day ? (kept.length ? "work" : "done") : day.off && !kept.length ? "off" : day.free && !kept.length ? "free" : "work",
+    entries: kept.concat(fresh), sig: planSig() };
+  // if today's work is already done, don't hand out tomorrow's items as extras
+  if (!kept.length || fresh.length) addStretch();
   invalidate(); save();
 }
 // until Ramadan, two extra items go on the end of each study day; the plan never counts on them, so missing them never piles up
