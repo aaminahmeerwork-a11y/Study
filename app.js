@@ -139,6 +139,7 @@ function ensureToday() {
 const STRETCH_UNTIL = "2027-02-07";
 function addStretch() {
   const T = S.today; if (!T || T.date > STRETCH_UNTIL || T.kind !== "work" || !T.entries.length) return;
+  if (T.entries.some(e => { const it = BYID[e.id]; return it && it.finish && /^TMA/.test(it.tma || ""); })) return;
   const st = engineState(); let m = BYID[T.entries[T.entries.length - 1].id].module;
   for (let k = 0; k < 2; k++) {
     let e = P.nextEntry(ITEMS, st, m, T.entries, T.date);
@@ -184,7 +185,11 @@ function tick(idx) {
   resetTickClock();
   S.lastStudied[it.module] = todayISO();
   S.log.push({ id: e.id, t: Date.now(), d: todayISO(), m: it.module, timed: studied > 5 * 60000, b: Math.round(base), ty: it.type in DEFAULT_FACTOR ? it.type : "read" }); S.log = S.log.slice(-4000);
+  // finishing a TMA ends the day: whatever is left moves to the next days
+  let cleared = false;
+  if (it.finish && /^TMA/.test(it.tma || "")) { const rest = S.today.entries.filter(x => !x.done); if (rest.length) { e.cleared = rest; S.today.entries = S.today.entries.filter(x => x.done); cleared = true; } }
   checkBadges(); invalidate(); save(); render();
+  if (cleared || (it.finish && /^TMA/.test(it.tma || ""))) { toast(`${it.module} ${it.tma} done. That's it for today.`); return; }
   const left = S.today.entries.filter(x => !x.done).length;
   toast(left ? `Nice. ${left} to go.` : "Today's list is done. Well done!");
 }
@@ -192,6 +197,7 @@ function untick(idx) {
   const e = S.today.entries[idx]; if (!e || !e.done) return;
   if (e.before != null && e.before > 0) S.progress[e.id] = e.before; else delete S.progress[e.id];
   e.done = false; const i = S.log.map(x => x.id).lastIndexOf(e.id); if (i >= 0) S.log.splice(i, 1);
+  if (e.cleared) { S.today.entries = S.today.entries.concat(e.cleared); delete e.cleared; }
   invalidate(); save(); render();
 }
 function doNext() {

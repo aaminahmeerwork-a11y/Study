@@ -188,6 +188,8 @@
           const e = { id: it.id, mins: Math.max(1, Math.round(need)), part: cur.started ? "rest" : "all" };
           if (cur.pageFrom != null) { e.pFrom = cur.pageFrom; e.pTo = it.p_to; }
           entries.push(e); left -= need; used[pick.m] = (used[pick.m] || 0) + need; delete R[it.id]; prevMod = pick.m;
+          // the day a TMA is finished ends there
+          if (it.finish && /^TMA/.test(it.tma || "")) { left = 0; break; }
         } else {
           if (left < 30) break;
           if (cur.pageFrom != null) {
