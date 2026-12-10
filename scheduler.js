@@ -25,8 +25,10 @@
   function cap(s, st) {
     const wd = weekday(s);
     if (st.dayMins && st.dayMins[s] != null) return st.dayMins[s];
-    if (st.offDays.includes(wd)) return 0;
     if ((st.skipDates || []).includes(s)) return 0;
+    // a period with its own days off decides the day on its own
+    for (const p of st.periods || []) if (p.off && s >= p.from && s <= p.to) return p.off.includes(wd) ? 0 : p.mins;
+    if (st.offDays.includes(wd)) return 0;
     for (const x of st.extraOff || []) if (x.day === wd && s >= x.from && (!x.to || s <= x.to)) return 0;
     for (const p of st.periods || []) if (s >= p.from && s <= p.to) return p.mins;
     const weekend = wd === 0 || wd === 6;
@@ -170,8 +172,9 @@
       if (opts.spread) {
         // just what the aim dates need (plus a margin), never less than the floor or more than the cap
         const want = c0 * rate(d) * (opts.margin || 1.15);
-        c = Math.round(Math.max(opts.floor || 0, Math.min(opts.capMax || 1e9, want)));
-      } else c = Math.round(c0 * boost(d));
+        const cm = opts.capMaxOf ? opts.capMaxOf(d, c0) : (opts.capMax || 1e9);
+        c = Math.round(Math.max(Math.min(opts.floor || 0, c0), Math.min(cm, want)));
+      } else if (opts.fixed) c = c0; else c = Math.round(c0 * boost(d));
       const excl = opts.exclusive && d >= opts.exclusive.from && d <= opts.exclusive.to ? opts.exclusive.module : null;
       let left = c; const entries = [], used = {};
       while (left > 0) {

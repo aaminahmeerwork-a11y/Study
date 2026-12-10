@@ -101,7 +101,14 @@ function tickPace() {
   if (days.length < 3) return 240;
   return Math.max(60, days[Math.floor(days.length / 2)]);
 }
-function paceRatio() { return tickPace() / normalCap(); }
+// how much planned work you get through per hour you set for a day, learned from your recent days
+function paceRatio() {
+  const by = {}, t = todayISO(), st = Object.assign({}, P.DEFAULT_SETTINGS, S.settings);
+  for (const l of S.log || []) { if (l.d >= t) continue; const it = BYID[l.id]; by[l.d] = (by[l.d] || 0) + (l.b != null ? l.b : it ? it.minutes || 0 : 0); }
+  const rs = Object.keys(by).sort().map(d => { const c = P.cap(d, st); return c >= 120 && c <= 600 && by[d] >= 60 && by[d] <= c * 1.5 ? by[d] / c : null; }).filter(x => x != null).slice(-10).sort((a, b) => a - b);
+  if (rs.length < 3) return tickPace() / normalCap();
+  return rs[Math.floor(rs.length / 2)];
+}
 function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList() }, extra || {}); }
 function projectedState() {
   const st = engineState(); const prog = Object.assign({}, S.progress);
@@ -111,9 +118,11 @@ function projectedState() {
 }
 // each day gets what the aim dates need (+15%), at least 3 hours and at most 5 hours of planned work;
 // the last week before the M248 exam is M248 revision only
-const DAY_FLOOR = 180, DAY_CAP = 300;
+const DAY_FLOOR = 180, DAY_CAP = 300, RAMADAN_END = "2027-03-09";
+// after Ramadan a day can use all the hours you set for it; before then it stops at 5 hours of planned work
+const dayCapOf = (d, c0) => d > RAMADAN_END ? c0 : Math.min(DAY_CAP, c0);
 function m248Week() { const ex = deadlines().find(d => d.module === "M248" && d.tma === "Exam"); if (!ex) return null; return { from: P.addDays(ex.cutoff, -8), to: P.addDays(ex.cutoff, -1), module: "M248" }; }
-function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio(), spreadOff: (S.settings.skipDates || []).slice(), spread: true, floor: DAY_FLOOR, capMax: DAY_CAP, margin: 1.15, exclusive: m248Week() }, extra || {}); }
+function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio(), spreadOff: (S.settings.skipDates || []).slice(), spread: true, floor: DAY_FLOOR, capMaxOf: dayCapOf, margin: 1.15, exclusive: m248Week() }, extra || {}); }
 let _future = null;
 function futurePlan() { if (!_future) _future = P.plan(ITEMS, projectedState(), P.addDays(todayISO(), 1), planOpts({ end: "2027-07-31" })); return _future; }
 function invalidate() { _future = null; }
@@ -774,7 +783,7 @@ function plannerContext() {
 const PLANNER_SYSTEM = `You are the planner inside Aaminah's OU study app. She tells you in plain words what she wants to change (she is behind, wants a day off, got an extension, wants a TMA done by a date, wants to change module order, etc.). You reply with ONE JSON object and nothing else:
 {"reply": "short, warm, plain-English explanation of what you changed and why (2-4 sentences). NEVER mention hours, minutes or how long anything takes; she finds timings stressful. Dates are fine.",
  "changes": {
-   "settings": {optional partial: "weekdayMins","weekendMins" (numbers), "offDays" (array of weekday numbers 0=Sun..6=Sat), "periods" (array of {from,to,mins}), "holidays" (array of {from,to,mins}), "skipDates" (FULL replacement array of YYYY-MM-DD days off), "dayMins" (object of YYYY-MM-DD -> minutes to MERGE; use 0 for a day off)},
+   "settings": {optional partial: "weekdayMins","weekendMins" (numbers), "offDays" (array of weekday numbers 0=Sun..6=Sat), "periods" (FULL replacement array of {from,to,mins,off} where off = weekday numbers off in that stretch), "holidays" (array of {from,to,mins}), "skipDates" (FULL replacement array of YYYY-MM-DD days off), "dayMins" (object of YYYY-MM-DD -> minutes to MERGE; use 0 for a day off)},
    "deadlines": [optional {"key":"MODULE|TMA xx","cutoff":"YYYY-MM-DD","target":"YYYY-MM-DD"} for extensions or personal targets],
    "blocks": optional FULL replacement array of module blocks, same shape as the current ones: {"from","to","module"} for a date range on one module, {"from","to","off":true} for days off, {"from","until":"MODULE|TMA xx","module"} to stay on a module until that TMA is submitted, optional "stopAtFinish":true,
    "aimFor30Only": optional object "MODULE|TMA xx" -> true/false,
@@ -1062,7 +1071,6 @@ function applyTexture() {
 }
 function renderSettings() {
   const st = S.settings, f = factors();
-  const per = (st.periods || [])[0] || { from: "2026-12-01", to: "2027-02-07", mins: 420 };
   $("#view").innerHTML = `<h1>Settings</h1>
   <div id="plannerBox" style="display:flex;flex-direction:column;gap:18px"></div>
   <section class="card"><h2>Badges</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">${badgesHtml()}</div></section>
@@ -1072,11 +1080,15 @@ function renderSettings() {
   <section class="card"><h2>Pomodoro</h2><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:100px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:100px"></label><label class="f">Stopwatch break chime (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:100px"></label></div></section>
 
   <section class="card"><h2>Study days</h2>
-    <div class="row"><label class="f">From<input class="in" type="date" id="s-pf" value="${per.from}"></label><label class="f">To<input class="in" type="date" id="s-pt" value="${per.to}"></label>
-    <label class="f">Hours each study day<input class="in" type="number" min="1" max="12" step="0.5" id="s-ph" value="${per.mins / 60}" style="width:110px"></label></div>
-    <div class="row"><label class="f">Weekday hours (outside that range)<input class="in" type="number" min="0" max="12" step="0.5" id="s-wd" value="${st.weekdayMins / 60}" style="width:110px"></label><label class="f">Weekend hours<input class="in" type="number" min="0" max="12" step="0.5" id="s-we" value="${st.weekendMins / 60}" style="width:110px"></label></div>
-    <div class="f">Weekly days off<div class="row">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => `<label class="small" style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" data-off="${i}" ${st.offDays.includes(i) ? "checked" : ""}>${d}</label>`).join("")}</div></div>
-    <div class="row"><label class="f">Days off from<input class="in" type="date" id="s-sf"></label><label class="f">to<input class="in" type="date" id="s-st"></label><button class="btn" id="s-addoff">Add days off</button></div>
+    <div class="small muted">Hours you'll study each day, and your days off, for each stretch of time.</div>
+    <div class="tbox"><table class="diff" id="s-pers"><thead><tr><th>From</th><th>To</th><th>Hours a day</th><th>Days off</th><th></th></tr></thead><tbody>
+    ${(st.periods || []).map((p, i) => `<tr data-per="${i}"><td><input class="in" type="date" data-pf value="${p.from}"></td><td><input class="in" type="date" data-pt value="${p.to}"></td><td><input class="in" type="number" min="0" max="12" step="0.5" data-ph value="${p.mins / 60}" style="width:80px"></td>
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap">${["S", "M", "T", "W", "T", "F", "S"].map((d, k) => `<label class="small" style="display:flex;flex-direction:column;align-items:center;color:var(--ink)">${d}<input type="checkbox" data-po="${k}" ${(p.off || st.offDays).includes(k) ? "checked" : ""}></label>`).join("")}</div></td>
+      <td><button class="xbtn" data-pdel="${i}" title="Remove">✕</button></td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="row"><button class="btn" id="s-addper">Add a stretch</button></div>
+    <div class="row"><label class="f">Any other day: weekday hours<input class="in" type="number" min="0" max="12" step="0.5" id="s-wd" value="${st.weekdayMins / 60}" style="width:90px"></label><label class="f">Weekend hours<input class="in" type="number" min="0" max="12" step="0.5" id="s-we" value="${st.weekendMins / 60}" style="width:90px"></label></div>
+    <div class="row"><label class="f">One-off days off from<input class="in" type="date" id="s-sf"></label><label class="f">to<input class="in" type="date" id="s-st"></label><button class="btn" id="s-addoff">Add days off</button></div>
     ${(st.skipDates || []).length ? `<div class="chips">${st.skipDates.slice().sort().map(d => `<button class="chip" data-unskip="${d}" style="border:none;cursor:pointer">${nice(d)} ✕</button>`).join("")}</div>` : ""}
     <div class="row"><button class="btn pri" id="s-savedays">Save study days</button></div></section>
 
@@ -1110,10 +1122,12 @@ function renderSettings() {
   const dk = $("#s-delkey"); if (dk) dk.addEventListener("click", () => { try { localStorage.removeItem(KEYKEY); } catch (e) { /* */ } toast("Key removed."); renderSettings(); });
   $("#s-addoff").addEventListener("click", () => { const a = $("#s-sf").value, b = $("#s-st").value || a; if (!a) return; const set = new Set(st.skipDates || []); for (let d = a, g = 0; d <= b && g < 200; d = P.addDays(d, 1), g++) set.add(d); st.skipDates = Array.from(set); S.today = null; invalidate(); save(); renderSettings(); toast("Days off added."); });
   $$("[data-unskip]").forEach(b => b.addEventListener("click", () => { st.skipDates = st.skipDates.filter(d => d !== b.dataset.unskip); S.today = null; invalidate(); save(); renderSettings(); }));
+  const readPeriods = () => { st.periods = $$("#s-pers tr[data-per]").map(r => ({ from: r.querySelector("[data-pf]").value, to: r.querySelector("[data-pt]").value, mins: Math.round(+r.querySelector("[data-ph]").value * 60), off: Array.from(r.querySelectorAll("[data-po]")).filter(c => c.checked).map(c => +c.dataset.po) })).filter(p => p.from && p.to).sort((a, b) => a.from < b.from ? -1 : 1); };
+  $("#s-addper").addEventListener("click", () => { readPeriods(); const last = st.periods[st.periods.length - 1]; const from = last ? P.addDays(last.to, 1) : todayISO(); st.periods.push({ from, to: P.addDays(from, 27), mins: 300, off: [5] }); renderSettings(); });
+  $$("[data-pdel]").forEach(b => b.addEventListener("click", () => { b.closest("tr").remove(); readPeriods(); renderSettings(); }));
   $("#s-savedays").addEventListener("click", () => {
-    st.periods = [{ from: $("#s-pf").value, to: $("#s-pt").value, mins: Math.round(+$("#s-ph").value * 60) }];
+    readPeriods();
     st.weekdayMins = Math.round(+$("#s-wd").value * 60); st.weekendMins = Math.round(+$("#s-we").value * 60);
-    st.offDays = $$("[data-off]").filter(c => c.checked).map(c => +c.dataset.off);
     S.today = null; invalidate(); save(); toast("Study days saved. The plan has updated.");
   });
   $("#s-folder").addEventListener("click", connectFolder);
@@ -1338,6 +1352,21 @@ function maybeWeekly() {
 
 /* ---------------- start ---------------- */
 load(); applyPreDone();
+// the hours plan agreed on 10 Dec 2026
+if (!S.migHours1210) {
+  const st = S.settings;
+  st.offDays = [5]; st.extraOff = []; st.holidays = [];
+  st.periods = [
+    { from: "2026-12-01", to: "2026-12-15", mins: 420, off: [5] },
+    { from: "2026-12-16", to: "2027-01-02", mins: 420, off: [5, 6] },
+    { from: "2027-01-03", to: "2027-01-05", mins: 0, off: [] },
+    { from: "2027-01-06", to: "2027-02-07", mins: 300, off: [5, 6] },
+    { from: "2027-02-08", to: "2027-03-09", mins: 180, off: [5] },
+    { from: "2027-03-10", to: "2027-05-26", mins: 360, off: [5, 6] },
+    { from: "2027-05-27", to: "2027-06-04", mins: 300, off: [5] }];
+  st.skipDates = (st.skipDates || []).filter(d => !["2027-01-04", "2027-01-05", "2027-01-06"].includes(d));
+  S.migHours1210 = true; if (S.today && !S.today.entries.some(e => e.done)) S.today = null; invalidate(); save();
+}
 if (!S.mig1218 && S.deadlines && S.deadlines["M348|TMA 02"] && S.deadlines["M348|TMA 02"].cutoff === "2026-12-08") {
   S.deadlines["M348|TMA 02"] = { cutoff: "2026-12-18", target: "2026-12-15" };
   S.extensions = (S.extensions || []).concat({ key: "M348|TMA 02", asked: "2026-12-06", status: "granted", newDate: "2026-12-18", aim: "2026-12-15", note: "" });
