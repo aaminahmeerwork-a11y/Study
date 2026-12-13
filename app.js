@@ -144,18 +144,28 @@ function ensureToday() {
     const back = (S.log || []).filter(l => l.d === t && BYID[l.id] && !seen.has(l.id)).map(l => ({ id: l.id, mins: l.b != null ? l.b : BYID[l.id].minutes || 0, part: "all", done: true, doneAt: l.t, fromLog: true }));
     if (back.length) { S.today.entries = back.concat(S.today.entries); if (S.today.kind !== "work") S.today.kind = "work"; save(); }
   }
-  if (S.today && S.today.date === t && (S.today.sig === planSig() || S.today.entries.some(e => e.done) || S.today.sig === undefined)) { if (S.today.sig === undefined) { S.today.sig = planSig(); save(); } return; }
+  if (S.today && S.today.date === t && (S.today.sig === planSig() || S.today.entries.some(e => e.done) || S.today.sig === undefined)) { if (S.today.sig === undefined) { S.today.sig = planSig(); save(); } addPinned(); return; }
   // anything already ticked today always stays on today's list, even when the list is rebuilt
-  const kept = S.today && S.today.date === t ? S.today.entries.filter(e => e.done)
+  const kept = S.today && S.today.date === t ? S.today.entries.filter(e => e.done || e.pinned)
     : (S.log || []).filter(l => l.d === t && BYID[l.id]).map(l => ({ id: l.id, mins: l.b != null ? l.b : BYID[l.id].minutes || 0, part: "all", done: true, doneAt: l.t, fromLog: true }));
   const day = P.plan(ITEMS, engineState(), t, planOpts({ maxDays: 1 }))[0];
-  let fresh = day && day.entries ? day.entries.map(e => Object.assign(e, { done: false })) : [];
-  if (kept.length && day && day.cap) { let room = day.cap - kept.reduce((a, e) => a + (e.mins || 0), 0); fresh = fresh.filter(e => { if (room <= 0) return false; room -= e.mins; return true; }); }
+  const keptIds = new Set(kept.map(e => e.id));
+  let fresh = day && day.entries ? day.entries.filter(e => !keptIds.has(e.id)).map(e => Object.assign(e, { done: false })) : [];
+  if (kept.length && day && day.cap) { let room = day.cap - kept.filter(e => e.done).reduce((a, e) => a + (e.mins || 0), 0); fresh = fresh.filter(e => { if (room <= 0) return false; room -= e.mins; return true; }); }
   S.today = { date: t, module: day ? day.module || null : kept.length ? BYID[kept[0].id].module : null, kind: !day ? (kept.length ? "work" : "done") : day.off && !kept.length ? "off" : day.free && !kept.length ? "free" : "work",
     entries: kept.concat(fresh), sig: planSig() };
   // if today's work is already done, don't hand out tomorrow's items as extras
-  if (!kept.length || fresh.length) addStretch();
+  if (!kept.some(e => e.done) || fresh.length) addStretch();
+  addPinned();
   invalidate(); save();
+}
+// work added to one particular day on top of the plan (e.g. redoing MST374 Unit 1); it stays on that day's list even if the list is rebuilt
+function addPinned() {
+  const pin = S.pinToday, t = todayISO();
+  if (!pin || pin.date !== t || !S.today || S.today.date !== t) return;
+  const have = new Set(S.today.entries.map(e => e.id)); let added = false;
+  for (const id of pin.ids) if (BYID[id] && !have.has(id) && (S.progress[id] || 0) < 0.999) { S.today.entries.push({ id, mins: BYID[id].minutes || 0, part: "all", done: false, extra: true, pinned: true }); added = true; }
+  if (added) { if (S.today.kind !== "work") S.today.kind = "work"; invalidate(); save(); }
 }
 // until Ramadan, two extra items go on the end of each study day; the plan never counts on them, so missing them never piles up
 const STRETCH_UNTIL = "2027-02-07";
@@ -1386,6 +1396,12 @@ function maybeWeekly() {
 
 /* ---------------- start ---------------- */
 load(); applyPreDone();
+// 13 Dec 2026: MST374 started again from the beginning; the redone work goes on today's list so no deadline moves
+if (!S.migMstReset) {
+  const ids = ["MST374-0000", "MST374-0001", "MST374-0002", "MST374-0003", "MST374-0004"];
+  for (const id of ids) delete S.progress[id];
+  S.pinToday = { date: todayISO(), ids }; S.migMstReset = true; save();
+}
 // 13 Dec 2026: M348 TMA 02 Q2(f) left out of the submission
 // and the end of Unit 4 (pages 361–372, notebooks 4.10–4.12) put off until after TMA 02 is submitted
 if (!S.migQ2f) {
