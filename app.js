@@ -23,7 +23,7 @@ function blank() {
     timer: { mode: "idle", since: 0, sinceTick: 0, breakEnd: 0, pomo: null, breakMin: 10 },
     pomo: { work: 25, brk: 5 },
     daylog: {}, scores: { "M248|TMA 01": 49 }, deadlines: {}, extensions: [], minMode: Object.assign({}, DEFAULT_MINMODE),
-    blocks: null, skip: [], badges: {}, lastBackup: 0, night: false, model: "claude-sonnet-5-5", chat: [], preDone: false,
+    blocks: null, skip: [], later: {}, badges: {}, lastBackup: 0, night: false, model: "claude-sonnet-5-5", chat: [], preDone: false,
     skippedTMAs: { "M348|TMA 01": true }
   };
 }
@@ -109,7 +109,7 @@ function paceRatio() {
   if (rs.length < 3) return tickPace() / normalCap();
   return rs[Math.floor(rs.length / 2)];
 }
-function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList() }, extra || {}); }
+function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {} }, extra || {}); }
 function projectedState() {
   const st = engineState(); const prog = Object.assign({}, S.progress);
   if (S.today) for (const e of S.today.entries) if (!e.done && !e.stretch) P.applyEntry(prog, ITEMS, e, st.factor[BYID[e.id].type] || 1);
@@ -228,6 +228,20 @@ function doNext() {
   if (!e) { toast("Nothing left in this module."); return; }
   if (T.entries.some(x => x.id === e.id && x.pFrom === e.pFrom && !x.done)) { toast("That's already on today's list."); return; }
   T.module = m; T.kind = "work"; T.entries.push(Object.assign(e, { done: false })); invalidate(); save(); render();
+}
+// ↷ later: off today's list; comes back first on the next day that module is studied (after the TMA it was skipped for)
+function putOff(idx) {
+  const e = S.today.entries[idx]; if (!e || e.done) return;
+  S.later = S.later || {}; S.later[e.id] = P.addDays(todayISO(), 1);
+  S.today.entries.splice(idx, 1); invalidate(); save(); render();
+  toast("Later. It comes back first next time.", () => { delete S.later[e.id]; S.today.entries.splice(idx, 0, e); invalidate(); save(); render(); });
+}
+// ⊘ never: dropped for good (bring it back from Resources)
+function dropForGood(idx) {
+  const e = S.today.entries[idx]; if (!e || e.done) return;
+  S.skip = Array.from(new Set((S.skip || []).concat(e.id))); if (S.later) delete S.later[e.id];
+  S.today.entries.splice(idx, 1); S.today.sig = planSig(); invalidate(); save(); render();
+  toast("Dropped for good.", () => { S.skip = S.skip.filter(x => x !== e.id); S.today.entries.splice(idx, 0, e); S.today.sig = planSig(); invalidate(); save(); render(); });
 }
 function removeExtra(idx) {
   const e = S.today.entries[idx]; if (!e || e.done || !e.extra) return;
@@ -449,7 +463,11 @@ function render() {
   timerLoop();
 }
 let toastT = 0;
-function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
+function toast(msg, undo) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT);
+  if (undo) { const b = document.createElement("button"); b.type = "button"; b.className = "tundo"; b.textContent = "Undo"; b.addEventListener("click", () => { t.hidden = true; undo(); }); t.append(" ", b); }
+  toastT = setTimeout(() => { t.hidden = true; }, undo ? 6000 : 2600);
+}
 const allQuotes = () => PLAN.quotes.filter(q => !/Qur'an|Bukhari|Muslim/.test(q.s)).concat(S.quotes || []).filter(q => !(S.quoteHidden || []).includes(q.q));
 let sessionQuote = null;
 const quoteFor = () => {
@@ -528,7 +546,7 @@ function itemRow(e, i) {
   if (it.finish) sub = `Cut-off ${nice(it.cutoff)}`;
   return `<li class="${e.done ? "done" : ""}"><button type="button" class="tick" data-tick="${i}" aria-pressed="${!!e.done}" aria-label="${e.done ? "Untick" : "Tick"} ${esc(entryLabel(e))}">${ic("check", 18, "currentColor", 3)}</button>
     <button type="button" class="item-main" data-open="${i}"><span class="item-title">${esc(entryLabel(e))}${tags.join("")}</span><span class="item-sub">${esc(sub)}</span></button>
-    ${e.extra && !e.done ? `<button type="button" class="xbtn" data-unextra="${i}" aria-label="Take ${esc(entryLabel(e))} off today's list">×</button>` : `<span style="color:var(--muted)">${ic(typeIcon(it), 18)}</span>`}</li>`;
+    ${!e.done ? `<span class="acts"><button type="button" class="xbtn" data-later="${i}" title="Later: comes back first next time" aria-label="Do ${esc(entryLabel(e))} later">↷</button><button type="button" class="xbtn" data-never="${i}" title="Never: drop it for good" aria-label="Drop ${esc(entryLabel(e))} for good">⊘</button></span>` : `<span style="color:var(--muted)">${ic(typeIcon(it), 18)}</span>`}</li>`;
 }
 function bindToday() {
   $$("[data-tick]").forEach(b => b.addEventListener("click", () => { const i = +b.dataset.tick; S.today.entries[i].done ? untick(i) : tick(i); }));
@@ -537,7 +555,8 @@ function bindToday() {
   $$("[data-go]").forEach(b => b.addEventListener("click", () => go(b.dataset.go)));
   const n = $("#t-next"); if (n) n.addEventListener("click", doNext);
   const tq = $("#t-quote"); if (tq) { tq.addEventListener("click", () => showMorning(false)); tq.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showMorning(false); } }); }
-  $$("[data-unextra]").forEach(b => b.addEventListener("click", () => removeExtra(+b.dataset.unextra)));
+  $$("[data-later]").forEach(b => b.addEventListener("click", () => putOff(+b.dataset.later)));
+  $$("[data-never]").forEach(b => b.addEventListener("click", () => dropForGood(+b.dataset.never)));
   const a = $("#t-anyway"); if (a) a.addEventListener("click", () => { S.today.module = pickModule(); S.today.kind = "work"; doNext(); });
   const bk = $("#t-backup"); if (bk) bk.addEventListener("click", backup);
   const tt = $("#t-timer"); if (tt) tt.addEventListener("click", () => { if (S.timer.mode !== "study") startStudy(); });
@@ -936,13 +955,23 @@ async function renderResources() {
   }
   v.innerHTML = `<h1>Resources</h1>${filesHtml}
   <section class="card"><h2>OU links</h2><div class="grid g3">${OU_LINKS.map(([n, u, d]) => `<a href="${u}" target="_blank" rel="noopener" style="display:flex;gap:12px;align-items:flex-start;padding:14px;border-radius:16px;background:var(--soft);text-decoration:none;color:var(--ink)"><span style="color:var(--acc)">${ic("link", 18)}</span><span><strong>${esc(n)}</strong><br><span class="small muted">${esc(d)}</span></span></a>`).join("")}</div></section>
-  <details class="card fold" id="qfold"${S.qOpen ? " open" : ""}><summary><h2>Quotes</h2></summary><div id="quotesBox" style="display:flex;flex-direction:column;gap:18px"></div></details>`;
-  renderQuotes(); $("#qfold").addEventListener("toggle", ev => { S.qOpen = ev.target.open; save(); });
+  <details class="card fold" id="qfold"${S.qOpen ? " open" : ""}><summary><h2>Quotes</h2></summary><div id="quotesBox" style="display:flex;flex-direction:column;gap:18px"></div></details>
+  ${skippedHtml()}`;
+  renderQuotes();
+  $$("[data-back]").forEach(b => b.addEventListener("click", () => { const id = b.dataset.back; S.skip = (S.skip || []).filter(x => x !== id); if (S.later) delete S.later[id]; invalidate(); save(); renderResources(); toast("Back in the plan."); })); $("#qfold").addEventListener("toggle", ev => { S.qOpen = ev.target.open; save(); });
 
   const c = $("#r-con"); if (c) c.addEventListener("click", connectFolder);
   const r = $("#r-re"); if (r) r.addEventListener("click", reconnect);
   const rq = $("#res-q"); if (rq) rq.addEventListener("input", () => { S.resQ = rq.value; clearTimeout(rq._t); rq._t = setTimeout(() => { renderResources().then(() => { const x = $("#res-q"); x.focus(); x.setSelectionRange(x.value.length, x.value.length); }); }, 250); });
   $$("[data-file]").forEach(b => b.addEventListener("click", async () => { const f = fileIndex.find(x => x.path === b.dataset.file); if (f) openFile(f.handle); }));
+}
+
+function skippedHtml() {
+  const prog = S.progress || {};
+  const never = (S.skip || []).filter(id => BYID[id]), later = Object.keys(S.later || {}).filter(id => BYID[id] && (prog[id] || 0) < 0.999 && !never.includes(id));
+  if (!never.length && !later.length) return "";
+  const row = (id, sym) => `<li><span class="chip ${BYID[id].module}">${BYID[id].module}</span><div class="item-main" style="cursor:default"><span class="item-title">${esc(BYID[id].title)}</span></div><span class="small muted" title="${sym === "⊘" ? "Dropped for good" : "Comes back first next time"}">${sym}</span><button type="button" class="xbtn" data-back="${id}" title="Bring it back now" aria-label="Bring ${esc(BYID[id].title)} back">↺</button></li>`;
+  return `<details class="card fold"><summary><h2>Skipped</h2></summary><ul class="items">${later.map(id => row(id, "↷")).concat(never.map(id => row(id, "⊘"))).join("")}</ul></details>`;
 }
 
 /* ---------------- open an item ---------------- */
@@ -1352,6 +1381,13 @@ function maybeWeekly() {
 
 /* ---------------- start ---------------- */
 load(); applyPreDone();
+// 13 Dec 2026: M348 TMA 02 Q2(f) left out of the submission
+// and the end of Unit 4 (pages 361–372, notebooks 4.10–4.12) put off until after TMA 02 is submitted
+if (!S.migQ2f) {
+  S.skip = Array.from(new Set((S.skip || []).concat("M348-0103")));
+  S.later = S.later || {}; for (const id of ["M348-0098", "M348-0099", "M348-0100", "M348-0101", "M348-0102"]) if ((S.progress[id] || 0) < 0.999 && !S.later[id]) S.later[id] = "2026-12-14";
+  S.migQ2f = true; save();
+}
 // the hours plan agreed on 10 Dec 2026
 if (!S.migHours1210) {
   const st = S.settings;

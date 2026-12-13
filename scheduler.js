@@ -126,16 +126,19 @@
       if (cur.remMin > 0.5) R[it.id] = cur;
     }
     // each item's aim date = the aim of the next TMA/EMA it leads up to
+    // items put off for later wait until the date given, and their aim is the TMA after the one they were skipped for
+    const lat = state.later || {};
+    const nb = it => { const a = it.not_before || "", b = lat[it.id] || ""; return a > b ? a : b; };
     const aim = {};
-    for (const m of MODULES) { let next = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) next = it.target; aim[it.id] = next; } }
-    const isFree = (it, d) => R[it.id] && !(it.not_before && it.not_before > d);
-    const nextOf = (m, d) => { for (const it of ch[m]) if (R[it.id]) { if (isFree(it, d)) return it; if (!(it.not_before && it.not_before > d)) return null; } return null; };
+    for (const m of MODULES) { let next = end, after = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) { after = next; next = it.target; } aim[it.id] = lat[it.id] && !it.finish ? after : next; } }
+    const isFree = (it, d) => R[it.id] && !(nb(it) > d);
+    const nextOf = (m, d) => pickNext(ch[m], it => R[it.id] && isFree(it, d), lat);
     // how much harder today needs to be so every aim date still fits
     function rate(d) {
       const byAim = {};
       for (const m of MODULES) for (const it of ch[m]) if (R[it.id]) {
         const a = aim[it.id] < d ? d : aim[it.id];
-        if (it.not_before && it.not_before > a) continue;
+        if (nb(it) > a) continue;
         byAim[a] = (byAim[a] || 0) + R[it.id].remMin;
       }
       let need = 0, worst = 0, capSum = 0, x = d;
@@ -150,7 +153,7 @@
       const byAim = {};
       for (const m of MODULES) for (const it of ch[m]) if (R[it.id]) {
         const a = aim[it.id] < d ? d : aim[it.id];
-        if (it.not_before && it.not_before > a) continue;
+        if (nb(it) > a) continue;
         byAim[a] = (byAim[a] || 0) + R[it.id].remMin;
       }
       let need = 0, worst = 1, capSum = 0, x = d;
@@ -214,6 +217,18 @@
     return days;
   }
 
+  // next item in a module: in order, except that work put off for later waits behind a TMA's own questions,
+  // so you finish and submit the TMA first, then go back to it before anything new
+  function pickNext(chain, ok, lat) {
+    let L = null;
+    for (const it of chain) {
+      if (!ok(it)) continue;
+      if (lat[it.id]) { if (!L) L = it; continue; }
+      return L && it.type !== "tma" ? L : it;
+    }
+    return L;
+  }
+
   // the next piece of work in a module after today's entries (for "Do the next one")
   function nextEntry(items, state, module, afterEntries, date) {
     const ch = chains(items)[module];
@@ -221,7 +236,8 @@
     const ff = it => { const f = state.factor || {}; return f[it.type] || f[it.module] || 1; };
     for (const e of afterEntries || []) { const it = items.find(x => x.id === e.id); applyEntry(progress, items, e, it ? ff(it) : 1); }
     const d = date || toISO(new Date());
-    const it = ch.find(x => x.type !== "marker" && (progress[x.id] || 0) < 0.999 && !(x.not_before && x.not_before > d));
+    const lat = state.later || {};
+    const it = pickNext(ch, x => x.type !== "marker" && (progress[x.id] || 0) < 0.999 && !(((x.not_before || "") > (lat[x.id] || "") ? x.not_before : lat[x.id]) > d), lat);
     if (!it) return null;
     const cur = { remMin: 0, pageFrom: null, started: false }; setItem(cur, it, progress[it.id] || 0, ff(it));
     const e = { id: it.id, mins: Math.max(1, Math.round(cur.remMin)), part: cur.started ? "rest" : "all", extra: true };
