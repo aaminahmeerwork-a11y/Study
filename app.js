@@ -161,11 +161,19 @@ function ensureToday() {
 }
 // work added to one particular day on top of the plan (e.g. redoing MST374 Unit 1); it stays on that day's list even if the list is rebuilt
 function addPinned() {
-  const pin = S.pinToday, t = todayISO();
-  if (!pin || pin.date !== t || !S.today || S.today.date !== t) return;
+  const t = todayISO();
+  if (!S.today || S.today.date !== t) return;
   const have = new Set(S.today.entries.map(e => e.id)); let added = false;
-  for (const id of pin.ids) if (BYID[id] && !have.has(id) && (S.progress[id] || 0) < 0.999) { S.today.entries.push({ id, mins: BYID[id].minutes || 0, part: "all", done: false, extra: true, pinned: true }); added = true; }
-  if (added) { if (S.today.kind !== "work") S.today.kind = "work"; invalidate(); save(); }
+  const pin = S.pinToday;
+  if (pin && pin.date === t) for (const id of pin.ids) if (BYID[id] && !have.has(id) && (S.progress[id] || 0) < 0.999) { S.today.entries.push({ id, mins: BYID[id].minutes || 0, part: "all", done: false, extra: true, pinned: true }); added = true; }
+  // extras set out for particular days (e.g. a unit a day, 14–19 Dec 2026): added once, on top of the normal plan,
+  // and the plan doesn't count on them; anything left just goes back into normal order
+  const pd = (S.pinDays || {})[t];
+  if (pd && !(S.pinDaysDone || {})[t]) {
+    for (const id of pd) if (BYID[id] && !have.has(id) && (S.progress[id] || 0) < 0.999) { S.today.entries.push({ id, mins: BYID[id].minutes || 0, part: "all", done: false, extra: true, stretch: true }); have.add(id); added = true; }
+    S.pinDaysDone = S.pinDaysDone || {}; S.pinDaysDone[t] = true; added = true;
+  }
+  if (added) { if (S.today.kind !== "work") S.today.kind = "work"; save(); }
 }
 // until Ramadan, two extra items go on the end of each study day; the plan never counts on them, so missing them never piles up
 const STRETCH_UNTIL = "2027-02-07";
@@ -1418,6 +1426,16 @@ function maybeWeekly() {
 
 /* ---------------- start ---------------- */
 load(); applyPreDone();
+// 14 Dec 2026: a unit a day as extras for 15–19 Dec (MST374 Units 3, 4, 5 with their TMA 02 questions)
+if (!S.migUnitDays) {
+  const r = (a, b) => PLAN.items.filter(i => i.module === "MST374" && i.id >= a && i.id <= b && i.type !== "marker" && !(i.tma && i.tma !== "TMA 02" && i.type === "tma")).map(i => i.id);
+  S.pinDays = Object.assign(S.pinDays || {}, {
+    "2026-12-15": r("MST374-0035", "MST374-0048"),
+    "2026-12-16": r("MST374-0050", "MST374-0064"),
+    "2026-12-17": r("MST374-0066", "MST374-0079"),
+    "2026-12-19": r("MST374-0080", "MST374-0091") });
+  S.migUnitDays = true; save();
+}
 // 14 Dec 2026: clear every "later" mark so all modules go back to plain order
 if (!S.migLaterClear) { S.later = {}; S.migLaterClear = true; save(); }
 // 13 Dec 2026: MST374 started again from the beginning; the redone work goes on today's list so no deadline moves
