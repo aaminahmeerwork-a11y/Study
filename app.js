@@ -109,7 +109,7 @@ function paceRatio() {
   if (rs.length < 3) return tickPace() / normalCap();
   return rs[Math.floor(rs.length / 2)];
 }
-function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {} }, extra || {}); }
+function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {}, moved: S.moved || {} }, extra || {}); }
 function projectedState() {
   const st = engineState(); const prog = Object.assign({}, S.progress);
   if (S.today) for (const e of S.today.entries) if (!e.done && !e.stretch) P.applyEntry(prog, ITEMS, e, st.factor[BYID[e.id].type] || 1);
@@ -240,11 +240,32 @@ function doNext() {
   T.module = m; T.kind = "work"; T.entries.push(Object.assign(e, { done: false })); invalidate(); save(); render();
 }
 // ↷ later: off today's list; comes back first on the next day that module is studied (after the TMA it was skipped for)
+// ↷ move: pick a date; the item goes on that date's list (whatever the module) and stops holding up the rest of its module until then
+function dueFor(id) {
+  const it = BYID[id], ix = PLAN.items.findIndex(x => x.id === id);
+  for (let j = ix; j < PLAN.items.length; j++) { const x = PLAN.items[j]; if (x.module === it.module && x.finish) { const k = x.module + "|" + x.tma; const d = deadlines().find(z => z.module + "|" + z.tma === k); if (submitted(k)) continue; return d || null; } }
+  return null;
+}
 function putOff(idx) {
   const e = S.today.entries[idx]; if (!e || e.done) return;
-  S.later = S.later || {}; S.later[e.id] = P.addDays(todayISO(), 1);
-  S.today.entries.splice(idx, 1); invalidate(); save(); render();
-  toast("Later. It comes back first next time.", () => { delete S.later[e.id]; S.today.entries.splice(idx, 0, e); invalidate(); save(); render(); });
+  const due = dueFor(e.id), tmr = P.addDays(todayISO(), 1);
+  const m = $("#modal"); m.classList.add("compact");
+  $("#m-title").textContent = "Move to another day"; $("#m-sub").textContent = entryLabel(e);
+  $("#m-body").innerHTML = `<div style="padding:18px;display:flex;flex-direction:column;gap:10px"><label class="f">Do it on<input class="in" type="date" id="mv-d" min="${tmr}" value="${tmr}"></label><div class="small" id="mv-w" style="color:var(--rose-ink,#b4234a)" hidden></div></div>`;
+  $("#m-actions").innerHTML = `<button class="btn" id="m-close">Cancel</button><button class="btn pri" id="mv-go">Move</button>`;
+  m.hidden = false;
+  const inp = $("#mv-d"), w = $("#mv-w");
+  const check = () => { const v = inp.value; if (due && v > due.cutoff) { w.textContent = `That's after the ${due.module} ${due.tma} cut-off (${nice(due.cutoff)}).`; w.hidden = false; } else w.hidden = true; };
+  inp.addEventListener("input", check); check();
+  const close = () => { m.hidden = true; m.classList.remove("compact"); };
+  $("#m-close").addEventListener("click", close); m.onclick = ev => { if (ev.target === m) close(); };
+  $("#mv-go").addEventListener("click", () => {
+    const v = inp.value; if (!v || v <= todayISO()) return;
+    S.moved = S.moved || {}; S.moved[e.id] = v;
+    const pos = S.today.entries.indexOf(e); if (pos >= 0) S.today.entries.splice(pos, 1);
+    close(); invalidate(); save(); render();
+    toast(`Moved to ${nice(v, { weekday: "short", day: "numeric", month: "short" })}.`, () => { delete S.moved[e.id]; S.today.entries.splice(Math.min(pos, S.today.entries.length), 0, e); invalidate(); save(); render(); });
+  });
 }
 // ⊘ never: dropped for good (bring it back from Resources)
 function dropForGood(idx) {
@@ -556,7 +577,7 @@ function itemRow(e, i) {
   if (it.finish) sub = `Cut-off ${nice(it.cutoff)}`;
   return `<li class="${e.done ? "done" : ""}"><button type="button" class="tick" data-tick="${i}" aria-pressed="${!!e.done}" aria-label="${e.done ? "Untick" : "Tick"} ${esc(entryLabel(e))}">${ic("check", 18, "currentColor", 3)}</button>
     <button type="button" class="item-main" data-open="${i}"><span class="item-title">${esc(entryLabel(e))}${tags.join("")}</span><span class="item-sub">${esc(sub)}</span></button>
-    ${!e.done ? `<span class="acts"><button type="button" class="xbtn" data-later="${i}" title="Later: comes back first next time" aria-label="Do ${esc(entryLabel(e))} later">↷</button><button type="button" class="xbtn" data-never="${i}" title="Never: drop it for good" aria-label="Drop ${esc(entryLabel(e))} for good">⊘</button></span>` : `<span style="color:var(--muted)">${ic(typeIcon(it), 18)}</span>`}</li>`;
+    ${!e.done ? `<span class="acts">${e.extra ? `<button type="button" class="xbtn" data-unextra="${i}" title="Take it off today" aria-label="Take ${esc(entryLabel(e))} off today's list">×</button>` : ""}<button type="button" class="xbtn" data-later="${i}" title="Move to another day" aria-label="Move ${esc(entryLabel(e))} to another day">↷</button><button type="button" class="xbtn" data-never="${i}" title="Never: drop it for good" aria-label="Drop ${esc(entryLabel(e))} for good">⊘</button></span>` : `<span style="color:var(--muted)">${ic(typeIcon(it), 18)}</span>`}</li>`;
 }
 function bindToday() {
   $$("[data-tick]").forEach(b => b.addEventListener("click", () => { const i = +b.dataset.tick; S.today.entries[i].done ? untick(i) : tick(i); }));
@@ -566,6 +587,7 @@ function bindToday() {
   const n = $("#t-next"); if (n) n.addEventListener("click", doNext);
   const tq = $("#t-quote"); if (tq) { tq.addEventListener("click", () => showMorning(false)); tq.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showMorning(false); } }); }
   $$("[data-later]").forEach(b => b.addEventListener("click", () => putOff(+b.dataset.later)));
+  $$("[data-unextra]").forEach(b => b.addEventListener("click", () => removeExtra(+b.dataset.unextra)));
   $$("[data-never]").forEach(b => b.addEventListener("click", () => dropForGood(+b.dataset.never)));
   const a = $("#t-anyway"); if (a) a.addEventListener("click", () => { S.today.module = pickModule(); S.today.kind = "work"; doNext(); });
   const bk = $("#t-backup"); if (bk) bk.addEventListener("click", backup);
@@ -968,7 +990,7 @@ async function renderResources() {
   <details class="card fold" id="qfold"${S.qOpen ? " open" : ""}><summary><h2>Quotes</h2></summary><div id="quotesBox" style="display:flex;flex-direction:column;gap:18px"></div></details>
   ${skippedHtml()}`;
   renderQuotes();
-  $$("[data-back]").forEach(b => b.addEventListener("click", () => { const id = b.dataset.back; S.skip = (S.skip || []).filter(x => x !== id); if (S.later) delete S.later[id]; invalidate(); save(); renderResources(); toast("Back in the plan."); })); $("#qfold").addEventListener("toggle", ev => { S.qOpen = ev.target.open; save(); });
+  $$("[data-back]").forEach(b => b.addEventListener("click", () => { const id = b.dataset.back; S.skip = (S.skip || []).filter(x => x !== id); if (S.later) delete S.later[id]; if (S.moved) delete S.moved[id]; invalidate(); save(); renderResources(); toast("Back in the plan."); })); $("#qfold").addEventListener("toggle", ev => { S.qOpen = ev.target.open; save(); });
 
   const c = $("#r-con"); if (c) c.addEventListener("click", connectFolder);
   const r = $("#r-re"); if (r) r.addEventListener("click", reconnect);
@@ -978,9 +1000,9 @@ async function renderResources() {
 
 function skippedHtml() {
   const prog = S.progress || {};
-  const never = (S.skip || []).filter(id => BYID[id]), later = Object.keys(S.later || {}).filter(id => BYID[id] && (prog[id] || 0) < 0.999 && !never.includes(id));
+  const never = (S.skip || []).filter(id => BYID[id]), later = Object.keys(S.moved || {}).filter(id => BYID[id] && (prog[id] || 0) < 0.999 && !never.includes(id)).sort((a, b) => S.moved[a] < S.moved[b] ? -1 : 1);
   if (!never.length && !later.length) return "";
-  const row = (id, sym) => `<li><span class="chip ${BYID[id].module}">${BYID[id].module}</span><div class="item-main" style="cursor:default"><span class="item-title">${esc(BYID[id].title)}</span></div><span class="small muted" title="${sym === "⊘" ? "Dropped for good" : "Comes back first next time"}">${sym}</span><button type="button" class="xbtn" data-back="${id}" title="Bring it back now" aria-label="Bring ${esc(BYID[id].title)} back">↺</button></li>`;
+  const row = (id, sym) => `<li><span class="chip ${BYID[id].module}">${BYID[id].module}</span><div class="item-main" style="cursor:default"><span class="item-title">${esc(BYID[id].title)}</span>${sym === "↷" ? `<span class="item-sub">Moved to ${nice(S.moved[id], { weekday: "short", day: "numeric", month: "short" })}</span>` : ""}</div><span class="small muted" title="${sym === "⊘" ? "Dropped for good" : "Moved"}">${sym}</span><button type="button" class="xbtn" data-back="${id}" title="Bring it back now" aria-label="Bring ${esc(BYID[id].title)} back">↺</button></li>`;
   return `<details class="card fold"><summary><h2>Skipped</h2></summary><ul class="items">${later.map(id => row(id, "↷")).concat(never.map(id => row(id, "⊘"))).join("")}</ul></details>`;
 }
 
@@ -1396,6 +1418,8 @@ function maybeWeekly() {
 
 /* ---------------- start ---------------- */
 load(); applyPreDone();
+// 14 Dec 2026: clear every "later" mark so all modules go back to plain order
+if (!S.migLaterClear) { S.later = {}; S.migLaterClear = true; save(); }
 // 13 Dec 2026: MST374 started again from the beginning; the redone work goes on today's list so no deadline moves
 if (!S.migMstReset) {
   const ids = ["MST374-0000", "MST374-0001", "MST374-0002", "MST374-0003", "MST374-0004"];

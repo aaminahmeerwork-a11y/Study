@@ -117,6 +117,7 @@
     const capOf = s => { const c = baseCap(s); return c ? c + (spreadAdd[s] || 0) : 0; };
     const offBlock = d => (opts.blocks || []).some(b => b.off && b.to && d >= b.from && d <= b.to);
 
+    const BYID = {}, order = {}; items.forEach((it, i) => { BYID[it.id] = it; order[it.id] = i; });
     // remaining work per item
     const R = {};
     for (const m of MODULES) for (const it of ch[m]) {
@@ -127,10 +128,11 @@
     }
     // each item's aim date = the aim of the next TMA/EMA it leads up to
     // items put off for later wait until the date given, and their aim is the TMA after the one they were skipped for
-    const lat = state.later || {};
-    const nb = it => { const a = it.not_before || "", b = lat[it.id] || ""; return a > b ? a : b; };
+    const lat = state.later || {}, mov = state.moved || {};
+    // moved items wait for their chosen date, then go on that date's list whatever the module
+    const nb = it => { let a = it.not_before || ""; const b = lat[it.id] || "", c = mov[it.id] || ""; if (b > a) a = b; if (c > a) a = c; return a; };
     const aim = {};
-    for (const m of MODULES) { let next = end, after = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) { after = next; next = it.target; } aim[it.id] = lat[it.id] && !it.finish ? after : next; } }
+    for (const m of MODULES) { let next = end, after = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) { after = next; next = it.target; } aim[it.id] = next; } }
     const isFree = (it, d) => R[it.id] && !(nb(it) > d);
     const nextOf = (m, d) => pickNext(ch[m], it => R[it.id] && isFree(it, d), lat);
     // how much harder today needs to be so every aim date still fits
@@ -170,7 +172,8 @@
     for (let n = 0; n < maxDays && d <= end; n++, d = addDays(d, 1)) {
       if (!Object.keys(R).length) break;
       const c0 = capOf(d);
-      if (c0 === 0 || offBlock(d)) { days.push({ date: d, off: true, entries: [] }); continue; }
+      const forced = Object.keys(mov).filter(id => R[id] && (mov[id] === d || (mov[id] < d && d === start))).sort((a, b) => order[a] - order[b]);
+      if ((c0 === 0 || offBlock(d)) && !forced.length) { days.push({ date: d, off: true, entries: [] }); continue; }
       let c;
       if (opts.spread) {
         // just what the aim dates need (plus a margin), never less than the floor or more than the cap
@@ -180,6 +183,11 @@
       } else if (opts.fixed) c = c0; else c = Math.round(c0 * boost(d));
       const excl = opts.exclusive && d >= opts.exclusive.from && d <= opts.exclusive.to ? opts.exclusive.module : null;
       let left = c; const entries = [], used = {};
+      for (const id of forced) {
+        const it = BYID[id], cur = R[id], e = { id, mins: Math.max(1, Math.round(cur.remMin)), part: cur.started ? "rest" : "all", moved: true };
+        if (cur.pageFrom != null) { e.pFrom = cur.pageFrom; e.pTo = it.p_to; }
+        entries.push(e); left -= cur.remMin; used[it.module] = (used[it.module] || 0) + cur.remMin; delete R[id];
+      }
       while (left > 0) {
         let pick = null;
         for (const m of MODULES) {
@@ -236,8 +244,8 @@
     const ff = it => { const f = state.factor || {}; return f[it.type] || f[it.module] || 1; };
     for (const e of afterEntries || []) { const it = items.find(x => x.id === e.id); applyEntry(progress, items, e, it ? ff(it) : 1); }
     const d = date || toISO(new Date());
-    const lat = state.later || {};
-    const it = pickNext(ch, x => x.type !== "marker" && (progress[x.id] || 0) < 0.999 && !(((x.not_before || "") > (lat[x.id] || "") ? x.not_before : lat[x.id]) > d), lat);
+    const lat = state.later || {}, mov = state.moved || {};
+    const it = pickNext(ch, x => x.type !== "marker" && (progress[x.id] || 0) < 0.999 && !([x.not_before || "", lat[x.id] || "", mov[x.id] || ""].sort().pop() > d), lat);
     if (!it) return null;
     const cur = { remMin: 0, pageFrom: null, started: false }; setItem(cur, it, progress[it.id] || 0, ff(it));
     const e = { id: it.id, mins: Math.max(1, Math.round(cur.remMin)), part: cur.started ? "rest" : "all", extra: true };
