@@ -244,6 +244,9 @@ function doNext() {
   const T = S.today; const m = T.module || pickModule();
   const e = P.nextEntry(ITEMS, engineState(), m, T.entries.filter(x => !x.done), todayISO());
   if (!e) { toast("Nothing left in this module."); return; }
+  // the next piece is the rest of an item whose first part is already on the list: make that one the whole item
+  const half = T.entries.find(x => x.id === e.id && !x.done && x.part === "start" && e.part === "rest");
+  if (half) { half.mins += e.mins; half.part = "all"; invalidate(); save(); render(); toast(`Added the rest of ${entryLabel(half)}.`); return; }
   if (T.entries.some(x => x.id === e.id && x.pFrom === e.pFrom && !x.done)) { toast("That's already on today's list."); return; }
   T.module = m; T.kind = "work"; T.entries.push(Object.assign(e, { done: false })); invalidate(); save(); render();
 }
@@ -1436,6 +1439,8 @@ if (!S.migUnitDays) {
     "2026-12-19": r("MST374-0080", "MST374-0091") });
   S.migUnitDays = true; save();
 }
+// 16 Dec 2026: unit-a-day extras turned off (remaining days dropped)
+if (!S.migUnitDaysOff) { if (S.pinDays) { delete S.pinDays["2026-12-17"]; delete S.pinDays["2026-12-19"]; } S.migUnitDaysOff = true; save(); }
 // 14 Dec 2026: clear every "later" mark so all modules go back to plain order
 if (!S.migLaterClear) { S.later = {}; S.migLaterClear = true; save(); }
 // 13 Dec 2026: MST374 started again from the beginning; the redone work goes on today's list so no deadline moves
