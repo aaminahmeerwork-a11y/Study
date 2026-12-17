@@ -22,10 +22,27 @@
     dayMins: {}  // same hours every study day (Madinah, until Ramadan)
   };
 
+  // the plan from 17 Dec 2026: 2 days off a week (Mon–Sun); days off you add yourself use them up first,
+  // otherwise Tuesday and Friday (with one of your own, Friday stays off; if yours is a Friday, Tuesday does)
+  function weeklyOff(s, st) {
+    const r = st.rules, skip = st.skipDates || [];
+    const wd = weekday(s), mon = addDays(s, -((wd + 6) % 7));
+    const own = []; for (let i = 0; i < 7; i++) { const x = addDays(mon, i); if (skip.includes(x)) own.push(x); }
+    if (own.length >= 2) return false;
+    const def = r.defOff || [2, 5];
+    if (own.length === 1) { const keep = weekday(own[0]) === 5 ? 2 : 5; return wd === keep; }
+    return def.includes(wd);
+  }
   function cap(s, st) {
     const wd = weekday(s);
     if (st.dayMins && st.dayMins[s] != null) return st.dayMins[s];
     if ((st.skipDates || []).includes(s)) return 0;
+    const r = st.rules;
+    if (r && s >= r.from) {
+      if (weeklyOff(s, st)) return 0;
+      if (r.ramFrom && s >= r.ramFrom && s <= r.ramTo) return r.R != null ? r.R : Math.round((r.H || 300) / 2);
+      return r.H || 300;
+    }
     // a period with its own days off decides the day on its own
     for (const p of st.periods || []) if (p.off && s >= p.from && s <= p.to) return p.off.includes(wd) ? 0 : p.mins;
     if (st.offDays.includes(wd)) return 0;
@@ -132,8 +149,8 @@
     // moved items wait for their chosen date, then go on that date's list whatever the module
     const nb = it => { let a = it.not_before || ""; const b = lat[it.id] || "", c = mov[it.id] || ""; if (b > a) a = b; if (c > a) a = c; return a; };
     const aim = {};
-    for (const m of MODULES) { let next = end, after = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) { after = next; next = it.target; } aim[it.id] = next; } }
-    const isFree = (it, d) => R[it.id] && !(nb(it) > d);
+    for (const m of MODULES) { let next = end, after = end; for (let i = ch[m].length - 1; i >= 0; i--) { const it = ch[m][i]; if (it.finish && it.target && (progress[it.id] || 0) < 0.999) { after = next; next = it.target; } aim[it.id] = it.aimBy && it.aimBy < next ? it.aimBy : next; } }
+    const isFree = (it, d) => R[it.id] && !(nb(it) > d) && !(it.not_after && d > it.not_after);
     const nextOf = (m, d) => pickNext(ch[m], it => R[it.id] && isFree(it, d), lat);
     // how much harder today needs to be so every aim date still fits
     function rate(d) {
@@ -181,7 +198,8 @@
         const cm = opts.capMaxOf ? opts.capMaxOf(d, c0) : (opts.capMax || 1e9);
         c = Math.round(Math.max(Math.min(opts.floor || 0, c0), Math.min(cm, want)));
       } else if (opts.fixed) c = c0; else c = Math.round(c0 * boost(d));
-      const excl = opts.exclusive && d >= opts.exclusive.from && d <= opts.exclusive.to ? opts.exclusive.module : null;
+      let excl = (opts.moduleDays && opts.moduleDays[d]) || (opts.exclusive && d >= opts.exclusive.from && d <= opts.exclusive.to ? opts.exclusive.module : null);
+      let lock = null, lastUnit = null;
       let left = c; const entries = [], used = {};
       for (const id of forced) {
         const it = BYID[id], cur = R[id], e = { id, mins: Math.max(1, Math.round(cur.remMin)), part: cur.started ? "rest" : "all", moved: true };
@@ -192,11 +210,21 @@
         let pick = null;
         for (const m of MODULES) {
           if (excl && m !== excl) continue;
+          if (lock && m !== lock) continue;
+          if (opts.allowed && !opts.allowed(m, d)) continue;
           const it = nextOf(m, d); if (!it) continue;
+          // a module saved for last only starts once the others have nothing left (its own set-aside days aside)
+          if (opts.lastModule === m && !(opts.moduleDays && opts.moduleDays[d] === m && it.ownDay) && MODULES.some(o => o !== m && ch[o].some(x => R[x.id]))) continue;
           const a = aim[it.id];
           if (!pick || a < pick.a || (a === pick.a && m === prevMod)) pick = { m, it, a };
         }
+        // a day set aside for one module that has nothing to do: any module can use it
+        if (!pick && excl && !entries.length && opts.moduleDays && opts.moduleDays[d]) { excl = null; continue; }
         if (!pick) break;
+        // a day ends when a unit is finished (the next unit starts the next day), unless the unit ended early in the day
+        if (opts.unitStop && lastUnit && pick.it.type !== "tma" && pick.it.unit && pick.it.unit !== lastUnit && (c - left) >= c * 0.5) break;
+        if (opts.oneModule) lock = pick.m;
+        if (pick.it.type !== "tma" && pick.it.unit) lastUnit = pick.it.unit;
         const it = pick.it, cur = R[it.id], need = cur.remMin;
         if (need <= left + 10) {
           const e = { id: it.id, mins: Math.max(1, Math.round(need)), part: cur.started ? "rest" : "all" };

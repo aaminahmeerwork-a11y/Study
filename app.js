@@ -42,6 +42,7 @@ function rebuildItems() {
     if (o) { if (o.cutoff) it.cutoff = o.cutoff; if (o.target) it.target = o.target; }
     else if (it.target && dl[it.module + "|" + it.tma]) it.target = dl[it.module + "|" + it.tma].target;
   }
+  if (S.settings && S.settings.rules) { newPlanItems(dl); BYID = Object.fromEntries(ITEMS.map(i => [i.id, i])); return; }
   // M248: reading and computer work waits until after Ramadan, then is done properly before TMA 06; TMA 03 and 04 get two days at most
   const M248_STUDY_FROM = "2027-03-09";
   for (const it of ITEMS) if (it.module === "M248" && (it.type === "read" || it.type === "computer" || (it.type === "tma" && it.tma === "TMA 06")) && !(it.not_before && it.not_before > M248_STUDY_FROM)) it.not_before = M248_STUDY_FROM;
@@ -59,6 +60,93 @@ function rebuildItems() {
       if (tot > two) qs.forEach(i => { i.minutes = Math.round(i.minutes * two / tot); });
     }
   }
+}
+/* ---------- the plan from 17 Dec 2026 ----------
+   One module a day; 2 days off a week; M248 only for its TMAs (2 days each, TMA 06 1 day) and past papers at the end;
+   M348 finished before its EMA window and MST374 before its emTMA window; a buffer that grows to 10 study days by Ramadan;
+   the hours a day are worked out as the least that meets all of this (Ramadan half, or less when ahead). */
+const NP_FROM = "2026-12-17", RAM_FROM = "2027-02-08", RAM_TO = "2027-03-08", PP_FROM = "2027-05-11";
+const FLIGHTS = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-02-05", "2027-02-06", "2027-02-07"];
+const PLAN_CUT = { "MST374|TMA 03": "2027-04-09", "M348|EMA": "2027-04-25", "MST374|TMA 04": "2027-05-10" };
+const WINDOW_FROM = { "M348|EMA": "2027-03-11", "MST374|TMA 04": "2027-04-10" };
+const M248_DAYS = { "TMA 03": 2, "TMA 04": 2, "TMA 05": 2, "TMA 06": 1 };
+const fmtH = m => { m = Math.round((m || 0) / 5) * 5; const h = Math.floor(m / 60), r = m % 60; return h + "h" + (r ? " " + r + "m" : ""); };
+function stWith(H, R) { const st = Object.assign({}, P.DEFAULT_SETTINGS, S.settings); st.rules = Object.assign({}, st.rules, { H, R }); return st; }
+function isStudyDay(d) { return P.cap(d, stWith(300, 150)) > 0; }
+function studyDaysBack(d, n) { let x = d, k = 0, g = 0; while (k < n && g < 200) { x = P.addDays(x, -1); g++; if (isStudyDay(x)) k++; } return x; }
+function bufferAt(d) { const a = P.daysBetween(NP_FROM, d), b = P.daysBetween(NP_FROM, RAM_FROM); return Math.round(10 * Math.max(0, Math.min(1, a / b))); }
+function newPlanItems(dl) {
+  for (const it of ITEMS) {
+    const k = it.module + "|" + it.tma;
+    if (it.finish && it.module !== "M248" && dl[k]) {
+      let cut = dl[k].cutoff; if (PLAN_CUT[k] && PLAN_CUT[k] < cut) cut = PLAN_CUT[k];
+      const b = bufferAt(cut); it.target = b ? studyDaysBack(cut, b) : cut;
+    }
+    if (WINDOW_FROM[k] && it.type === "tma") it.not_before = WINDOW_FROM[k];
+  }
+  // all unit work done before each EMA window (with the buffer)
+  const CONTENT_BY = { M348: "2027-03-05", MST374: "2027-04-09" };
+  for (const m of Object.keys(CONTENT_BY)) { const by = studyDaysBack(CONTENT_BY[m], bufferAt(CONTENT_BY[m])); for (const it of ITEMS) if (it.module === m && it.type !== "tma" && it.type !== "marker" && it.tma !== "UNIT10") it.aimBy = by; }
+  // each M248 TMA can only be worked on from its own first day
+  for (const t of Object.keys(M248_DAYS)) {
+    const d = dl["M248|" + t]; if (!d) continue;
+    let x = d.cutoff; for (let k = 0; k < M248_DAYS[t]; k++) x = studyDaysBack(x, 1);
+    for (const it of ITEMS) if (it.module === "M248" && it.tma === t && it.type === "tma") { it.not_before = x; it.ownDay = true; }
+  }
+  // M248 exam: past papers only, from when the other two modules are done
+  const exi = ITEMS.findIndex(i => i.id === "M248-EXAM");
+  ITEMS = ITEMS.filter(i => !/^M248-EXREV/.test(i.id));
+  const exCut = (dl["M248|Exam"] || {}).cutoff || "2027-06-04";
+  const pp = []; for (let n = 1; n <= 80; n++) pp.push({ id: "M248-PP-" + String(n).padStart(2, "0"), module: "M248", type: "tma", tma: "Exam", minutes: 180, title: "Past paper " + n, sub: "Do a full past paper, then mark it", not_after: P.addDays(exCut, -2) });
+  const ei = ITEMS.findIndex(i => i.id === "M248-EXAM"); if (ei >= 0) { ITEMS.splice(ei, 0, ...pp); ITEMS[ei + pp.length].not_before = P.addDays((dl["M248|Exam"] || {}).cutoff || "2027-06-04", -1); }
+}
+// the days given to M248 TMAs: the study days just before each cut-off
+function m248Days() {
+  const out = {};
+  for (const t of Object.keys(M248_DAYS)) {
+    const d = deadlines().find(x => x.module === "M248" && x.tma === t); if (!d || submitted("M248|" + t)) continue;
+    let x = d.cutoff; for (let k = 0; k < M248_DAYS[t]; k++) { x = studyDaysBack(x, 1); out[x] = "M248"; }
+  }
+  return out;
+}
+function npOpts(H, R, extra) {
+  const md = m248Days();
+  return Object.assign({ settings: stWith(H, R), blocks: blocks(), paceRatio: paceRatio(), fixed: true, oneModule: true, unitStop: true, moduleDays: md,
+    lastModule: "M248" }, extra || {});
+}
+function npFeasible(H, R, start, state) {
+  const days = P.plan(ITEMS, state, start, npOpts(H, R, { end: "2027-06-04" }));
+  const f = finishDates(days);
+  // unit work must be done by its aimBy date
+  const lastDay = {}; for (const d of days) for (const e of d.entries || []) { const it = BYID[e.id]; if (it && it.aimBy) lastDay[it.module] = d.date; }
+  for (const it of ITEMS) if (it.aimBy && lastDay[it.module] && lastDay[it.module] > it.aimBy) return false;
+  for (const it of ITEMS) {
+    if (!it.finish || it.module === "M248" || !it.target) continue;
+    const k = it.module + "|" + it.tma; if (submitted(k) || (S.skippedTMAs || {})[k]) continue;
+    if (!f[k] || f[k] > it.target) return false;
+  }
+  return true;
+}
+// the least hours a day that meet every aim; Ramadan gets half, or less if you're ahead (more only if you're behind)
+function solveHours() {
+  const t = todayISO(), r = S.settings.rules;
+  const key = t + "|" + JSON.stringify(S.settings.skipDates) + "|" + JSON.stringify(S.skip) + "|" + JSON.stringify(S.deadlines);
+  if (r.key === key) return false;
+  const fresh = !(S.today && S.today.date === t);
+  const start = fresh ? t : P.addDays(t, 1), state = fresh ? engineState() : projectedState();
+  let lo = 60, hi = 720;
+  if (!npFeasible(hi, Math.round(hi / 2), start, state)) lo = hi;
+  else while (hi - lo > 5) { const mid = Math.round((lo + hi) / 2 / 5) * 5; if (npFeasible(mid, Math.round(mid / 2), start, state)) hi = mid; else lo = mid; }
+  let H = lo === 720 ? 720 : hi;
+  if (!S.hoursLock || t < RAM_FROM && H > S.hoursLock) S.hoursLock = Math.max(S.hoursLock || 0, H);
+  H = Math.max(H, S.hoursLock);
+  let rl = 15, rh = H;
+  if (!npFeasible(H, rh, start, state)) rl = rh;
+  else while (rh - rl > 5) { const mid = Math.round((rl + rh) / 2 / 5) * 5; if (npFeasible(H, mid, start, state)) rh = mid; else rl = mid; }
+  const R = Math.max(rh, 15);
+  const changed = r.H !== H || r.R !== R;
+  Object.assign(r, { H, R, key }); save();
+  return changed;
 }
 function deadlines() {
   return PLAN.deadlines.map(d => Object.assign({}, d, S.deadlines[d.module + "|" + d.tma] || {})).sort((a, b) => a.cutoff < b.cutoff ? -1 : a.cutoff > b.cutoff ? 1 : 0);
@@ -86,6 +174,7 @@ function minModeSkips() {
 function skipList() {
   const s = new Set(S.skip || []);
   for (const id of minModeSkips()) s.add(id);
+  if (S.settings && S.settings.rules) for (const it of ITEMS) if (it.module === "M248" && (it.type === "read" || it.type === "computer")) s.add(it.id);
   for (const key of Object.keys(S.scores || {})) if (hasScore(key)) { const [m, t] = key.split("|"); ITEMS.filter(i => i.module === m && i.tma === t && i.type === "tma").forEach(i => s.add(i.id)); }
   for (const key of Object.keys(S.skippedTMAs || {})) if (S.skippedTMAs[key]) { const [m, t] = key.split("|"); ITEMS.filter(i => i.module === m && i.tma === t && i.type === "tma").forEach(i => s.add(i.id)); }
   return Array.from(s);
@@ -122,7 +211,7 @@ const DAY_FLOOR = 180, DAY_CAP = 300, RAMADAN_END = "2027-03-09";
 // after Ramadan a day can use all the hours you set for it; before then it stops at 5 hours of planned work
 const dayCapOf = (d, c0) => d > RAMADAN_END ? c0 : Math.min(DAY_CAP, c0);
 function m248Week() { const ex = deadlines().find(d => d.module === "M248" && d.tma === "Exam"); if (!ex) return null; return { from: P.addDays(ex.cutoff, -8), to: P.addDays(ex.cutoff, -1), module: "M248" }; }
-function planOpts(extra) { return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio(), spreadOff: (S.settings.skipDates || []).slice(), spread: true, floor: DAY_FLOOR, capMaxOf: dayCapOf, margin: 1.15, exclusive: m248Week() }, extra || {}); }
+function planOpts(extra) { if (S.settings.rules) return npOpts(S.settings.rules.H, S.settings.rules.R, extra); return Object.assign({ settings: S.settings, blocks: blocks(), paceRatio: paceRatio(), spreadOff: (S.settings.skipDates || []).slice(), spread: true, floor: DAY_FLOOR, capMaxOf: dayCapOf, margin: 1.15, exclusive: m248Week() }, extra || {}); }
 let _future = null;
 function futurePlan() { if (!_future) _future = P.plan(ITEMS, projectedState(), P.addDays(todayISO(), 1), planOpts({ end: "2027-07-31" })); return _future; }
 function invalidate() { _future = null; }
@@ -137,6 +226,7 @@ function finishDates(days) {
 const planSig = () => JSON.stringify([S.deadlines, S.settings, S.minMode, S.skip, S.skippedTMAs, S.scores]);
 function ensureToday() {
   const t = todayISO();
+  if (S.settings.rules) solveHours();
   // put back anything ticked today that has gone missing from today's list
   if (S.today && S.today.date === t) {
     const have = new Set(S.today.entries.filter(e => e.done).map(e => e.id + "|" + (e.pFrom || "")));
@@ -156,6 +246,11 @@ function ensureToday() {
     entries: kept.concat(fresh), sig: planSig() };
   // if today's work is already done, don't hand out tomorrow's items as extras
   if (!kept.some(e => e.done) || fresh.length) addStretch();
+  if (S.settings.rules && FLIGHTS.includes(t) && !S.today.entries.length) {
+    const skip = new Set(skipList());
+    const cs = ITEMS.filter(i => i.module === "MST374" && i.type === "computer" && (S.progress[i.id] || 0) < 0.999 && !skip.has(i.id)).slice(0, 2);
+    if (cs.length) { S.today.kind = "work"; S.today.module = "MST374"; S.today.entries = cs.map(i => ({ id: i.id, mins: i.minutes || 0, part: "all", done: false, extra: true, stretch: true, offline: true })); }
+  }
   addPinned();
   invalidate(); save();
 }
@@ -176,15 +271,21 @@ function addPinned() {
   if (added) { if (S.today.kind !== "work") S.today.kind = "work"; save(); }
 }
 // until Ramadan, two extra items go on the end of each study day; the plan never counts on them, so missing them never piles up
-const STRETCH_UNTIL = "2027-02-07";
+const STRETCH_UNTIL = "2027-06-04";
 function addStretch() {
   const T = S.today; if (!T || T.date > STRETCH_UNTIL || T.kind !== "work" || !T.entries.length) return;
   if (T.entries.some(e => { const it = BYID[e.id]; return it && it.finish && /^TMA/.test(it.tma || ""); })) return;
   const st = engineState(); let m = BYID[T.entries[T.entries.length - 1].id].module;
   for (let k = 0; k < 2; k++) {
     let e = P.nextEntry(ITEMS, st, m, T.entries, T.date);
-    if (!e) for (const m2 of MODS) { if (m2 === m) continue; e = P.nextEntry(ITEMS, st, m2, T.entries, T.date); if (e) { m = m2; break; } }
+    if (!e && !S.settings.rules) for (const m2 of MODS) { if (m2 === m) continue; e = P.nextEntry(ITEMS, st, m2, T.entries, T.date); if (e) { m = m2; break; } }
     if (!e) break;
+    if (S.settings.rules) {
+      // never start a new unit as an extra
+      const lastU = T.entries.map(x => BYID[x.id]).filter(x => x && x.type !== "tma" && x.unit).map(x => x.unit).pop(), it = BYID[e.id];
+      if (it.type !== "tma" && lastU && it.unit && it.unit !== lastU) break;
+      if (it.module === "M248" && !m248Days()[T.date] && !/^M248-PP/.test(it.id)) break;
+    }
     T.entries.push(Object.assign(e, { done: false, extra: true, stretch: true }));
   }
 }
@@ -1157,17 +1258,10 @@ function renderSettings() {
   <section class="card"><h2>Pomodoro</h2><div class="row"><label class="f">Focus (min)<input class="in" type="number" min="5" max="90" id="p-work" value="${S.pomo.work}" style="width:100px"></label><label class="f">Break (min)<input class="in" type="number" min="1" max="30" id="p-brk" value="${S.pomo.brk}" style="width:100px"></label><label class="f">Stopwatch break chime (min)<input class="in" type="number" min="1" max="60" id="p-bm" value="${S.timer.breakMin || 10}" style="width:100px"></label></div></section>
 
   <section class="card"><h2>Study days</h2>
-    <div class="small muted">Hours you'll study each day, and your days off, for each stretch of time.</div>
-    <div class="tbox"><table class="diff" id="s-pers"><thead><tr><th>From</th><th>To</th><th>Hours a day</th><th>Days off</th><th></th></tr></thead><tbody>
-    ${(st.periods || []).map((p, i) => `<tr data-per="${i}"><td><input class="in" type="date" data-pf value="${p.from}"></td><td><input class="in" type="date" data-pt value="${p.to}"></td><td><input class="in" type="number" min="0" max="12" step="0.5" data-ph value="${p.mins / 60}" style="width:80px"></td>
-      <td><div class="row" style="gap:6px;flex-wrap:nowrap">${["S", "M", "T", "W", "T", "F", "S"].map((d, k) => `<label class="small" style="display:flex;flex-direction:column;align-items:center;color:var(--ink)">${d}<input type="checkbox" data-po="${k}" ${(p.off || st.offDays).includes(k) ? "checked" : ""}></label>`).join("")}</div></td>
-      <td><button class="xbtn" data-pdel="${i}" title="Remove">✕</button></td></tr>`).join("")}
-    </tbody></table></div>
-    <div class="row"><button class="btn" id="s-addper">Add a stretch</button></div>
-    <div class="row"><label class="f">Any other day: weekday hours<input class="in" type="number" min="0" max="12" step="0.5" id="s-wd" value="${st.weekdayMins / 60}" style="width:90px"></label><label class="f">Weekend hours<input class="in" type="number" min="0" max="12" step="0.5" id="s-we" value="${st.weekendMins / 60}" style="width:90px"></label></div>
-    <div class="row"><label class="f">One-off days off from<input class="in" type="date" id="s-sf"></label><label class="f">to<input class="in" type="date" id="s-st"></label><button class="btn" id="s-addoff">Add days off</button></div>
-    ${(st.skipDates || []).length ? `<div class="chips">${st.skipDates.slice().sort().map(d => `<button class="chip" data-unskip="${d}" style="border:none;cursor:pointer">${nice(d)} ✕</button>`).join("")}</div>` : ""}
-    <div class="row"><button class="btn pri" id="s-savedays">Save study days</button></div></section>
+    ${st.rules ? `<div style="display:flex;gap:28px;flex-wrap:wrap;margin-bottom:6px"><div><div class="small muted">A normal day</div><div style="font-size:26px;font-weight:800">${fmtH(st.rules.H)}</div></div><div><div class="small muted">A Ramadan day</div><div style="font-size:26px;font-weight:800">${fmtH(st.rules.R != null ? st.rules.R : st.rules.H / 2)}</div></div></div>
+    <div class="small muted">Worked out from your deadlines and your 10-day buffer. Two days off a week (Monday to Sunday): Tuesday and Friday, unless days off you add below are in that week.</div>` : ""}
+    <div class="row"><label class="f">Days off from<input class="in" type="date" id="s-sf"></label><label class="f">to<input class="in" type="date" id="s-st"></label><button class="btn" id="s-addoff">Add days off</button></div>
+    ${(st.skipDates || []).filter(d => d >= todayISO()).length ? `<div class="chips">${st.skipDates.filter(d => d >= todayISO()).sort().map(d => `<button class="chip" data-unskip="${d}" style="border:none;cursor:pointer">${nice(d)} ✕</button>`).join("")}</div>` : ""}</section>
 
   <section class="card"><h2>Location</h2><div class="small">${esc((S.loc || {}).name || "Madinah")}</div>
     <div class="row"><label class="f">Town or city<input class="in" id="s-loc" placeholder="e.g. Bradford" style="width:220px"></label><button class="btn" id="s-locgo">Set</button><button class="btn line" id="s-locme">Use my location</button></div></section>
@@ -1199,14 +1293,6 @@ function renderSettings() {
   const dk = $("#s-delkey"); if (dk) dk.addEventListener("click", () => { try { localStorage.removeItem(KEYKEY); } catch (e) { /* */ } toast("Key removed."); renderSettings(); });
   $("#s-addoff").addEventListener("click", () => { const a = $("#s-sf").value, b = $("#s-st").value || a; if (!a) return; const set = new Set(st.skipDates || []); for (let d = a, g = 0; d <= b && g < 200; d = P.addDays(d, 1), g++) set.add(d); st.skipDates = Array.from(set); S.today = null; invalidate(); save(); renderSettings(); toast("Days off added."); });
   $$("[data-unskip]").forEach(b => b.addEventListener("click", () => { st.skipDates = st.skipDates.filter(d => d !== b.dataset.unskip); S.today = null; invalidate(); save(); renderSettings(); }));
-  const readPeriods = () => { st.periods = $$("#s-pers tr[data-per]").map(r => ({ from: r.querySelector("[data-pf]").value, to: r.querySelector("[data-pt]").value, mins: Math.round(+r.querySelector("[data-ph]").value * 60), off: Array.from(r.querySelectorAll("[data-po]")).filter(c => c.checked).map(c => +c.dataset.po) })).filter(p => p.from && p.to).sort((a, b) => a.from < b.from ? -1 : 1); };
-  $("#s-addper").addEventListener("click", () => { readPeriods(); const last = st.periods[st.periods.length - 1]; const from = last ? P.addDays(last.to, 1) : todayISO(); st.periods.push({ from, to: P.addDays(from, 27), mins: 300, off: [5] }); renderSettings(); });
-  $$("[data-pdel]").forEach(b => b.addEventListener("click", () => { b.closest("tr").remove(); readPeriods(); renderSettings(); }));
-  $("#s-savedays").addEventListener("click", () => {
-    readPeriods();
-    st.weekdayMins = Math.round(+$("#s-wd").value * 60); st.weekendMins = Math.round(+$("#s-we").value * 60);
-    S.today = null; invalidate(); save(); toast("Study days saved. The plan has updated.");
-  });
   $("#s-folder").addEventListener("click", connectFolder);
   $("#s-backup").addEventListener("click", backup);
   $("#s-restore").addEventListener("change", ev => restore(ev.target.files[0]));
@@ -1438,6 +1524,16 @@ if (!S.migUnitDays) {
     "2026-12-17": r("MST374-0066", "MST374-0079"),
     "2026-12-19": r("MST374-0080", "MST374-0091") });
   S.migUnitDays = true; save();
+}
+// 17 Dec 2026: the new plan (see "the plan from 17 Dec 2026" above)
+if (!S.migNewPlan) {
+  const st = S.settings, add = (a, b) => { for (let d = a; d <= b; d = P.addDays(d, 1)) if (!st.skipDates.includes(d)) st.skipDates.push(d); };
+  st.skipDates = (st.skipDates || []).slice();
+  add("2026-12-26", "2026-12-28"); add("2027-01-04", "2027-01-06"); add("2027-02-05", "2027-02-07"); add("2027-03-06", "2027-03-12"); add("2027-05-14", "2027-05-18");
+  st.skipDates.sort();
+  st.rules = { from: NP_FROM, defOff: [2, 5], ramFrom: RAM_FROM, ramTo: RAM_TO, H: 300, R: 150 };
+  S.pinDays = {}; S.hoursLock = 0; S.later = {};
+  S.migNewPlan = true; rebuildItems(); save();
 }
 // 16 Dec 2026: unit-a-day extras turned off (remaining days dropped)
 if (!S.migUnitDaysOff) { if (S.pinDays) { delete S.pinDays["2026-12-17"]; delete S.pinDays["2026-12-19"]; } S.migUnitDaysOff = true; save(); }
