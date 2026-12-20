@@ -1140,9 +1140,9 @@ async function openEntry(e, idx, it0) {
     const nbUrl = it.nb ? "https://user.ocl.open.ac.uk/user/17599/notebooks/" + it.nb.split("/").map(encodeURIComponent).join("/") : "";
     body += `<div style="padding:12px 18px 0" class="row">${unitRead ? (folderState === "ok" ? `<button class="btn pri" id="m-unit">${ic("book", 16)}Open the unit text</button>` : `<button class="btn pri" id="m-con">${folderState === "ask" ? "Allow access" : "Connect folder"}</button>`) : ""}<a class="btn" href="https://ocl.open.ac.uk/ui/#/launch/106" target="_blank" rel="noopener">Start Jupyter</a>${nbUrl ? `<a class="btn" href="${esc(nbUrl)}" target="_blank" rel="noopener">Open this notebook</a>` : ""}</div><div style="height:18px"></div>`;
   } else if (it.file) {
-    // MST374 notebooks live in OU Study App/notebooks/mst374_computer_sessions_uNN, opened through the Jupyter started from Anaconda Navigator
+    // MST374 notebooks live in OU Study App/notebooks/mst374_uNN, opened through the Jupyter started from Anaconda Navigator
     const u = it.module === "MST374" && it.nb && (it.nb.match(/session_(\d\d)_/) || [])[1];
-    const nbLocal = u ? "http://localhost:8888/notebooks/" + ["Documents", "OU Study App", "notebooks", "mst374_computer_sessions_u" + u, it.nb].map(encodeURIComponent).join("/") : "";
+    const nbLocal = u ? "http://localhost:8888/notebooks/" + ["Documents", "OU Study App", "notebooks", "mst374_u" + u, it.nb.replace("Computer_session", "CS")].map(encodeURIComponent).join("/") : "";
     if (nbLocal) body += `<div style="padding:12px 18px 0" class="small muted">Launch Jupyter in Anaconda Navigator first.</div>`;
     if (folderState === "ok") body += `<div style="padding:12px 18px 18px" class="row"><button class="btn pri" id="m-pdf">${ic("book", 16)}Open the PDF</button>${nbLocal ? `<a class="btn" href="${esc(nbLocal)}" target="_blank" rel="noopener">Open this notebook</a>` : ""}</div>`;
     else if (nbLocal) body += `<div style="padding:12px 18px 18px" class="row"><a class="btn" href="${esc(nbLocal)}" target="_blank" rel="noopener">Open this notebook</a><button class="btn" id="m-con">${folderState === "ask" ? "Allow access" : "Connect folder"}</button></div>`;
