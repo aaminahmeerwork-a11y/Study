@@ -223,7 +223,7 @@
         if (!pick && excl && !entries.length && opts.moduleDays && opts.moduleDays[d]) { excl = null; continue; }
         if (!pick) break;
         // a day ends when a unit is finished (the next unit starts the next day), unless the unit ended early in the day
-        if (opts.unitStop && lastUnit && pick.it.type !== "tma" && pick.it.unit && pick.it.unit !== lastUnit && (c - left) >= c * 0.5) break;
+        if (opts.unitStop && !(opts.evenDates || []).includes(d) && lastUnit && pick.it.type !== "tma" && pick.it.unit && pick.it.unit !== lastUnit && (c - left) >= c * 0.5) break;
         if (opts.oneModule) lock = pick.m;
         if (pick.it.type !== "tma" && pick.it.unit) lastUnit = pick.it.unit;
         const it = pick.it, cur = R[it.id], need = cur.remMin;

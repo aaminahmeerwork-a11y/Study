@@ -71,6 +71,8 @@ const PLAN_CUT = { "MST374|TMA 03": "2027-04-09", "M348|EMA": "2027-04-25", "MST
 const WINDOW_FROM = { "M348|EMA": "2027-03-11", "MST374|TMA 04": "2027-04-10" };
 // aimed at the cut-off itself (27 Dec 2026: MST374 TMA 02, after the switch to M348 until 3 Jan)
 const NO_BUFFER = ["MST374|TMA 02"];
+// "finish and submit" is only the submitting (each question is done as it comes in the units)
+const SUBMIT_ONLY = ["M348|TMA 03"];
 const M248_DAYS = { "TMA 03": 2, "TMA 04": 2, "TMA 05": 2, "TMA 06": 1 };
 const fmtH = m => { m = Math.round((m || 0) / 5) * 5; const h = Math.floor(m / 60), r = m % 60; return h + "h" + (r ? " " + r + "m" : ""); };
 function stWith(H, R) { const st = Object.assign({}, P.DEFAULT_SETTINGS, S.settings); st.rules = Object.assign({}, st.rules, { H, R }); return st; }
@@ -86,6 +88,7 @@ function newPlanItems(dl) {
       const own = (S.deadlines || {})[k]; if (own && own.target && own.target < it.target) it.target = own.target;
     }
     if (WINDOW_FROM[k] && it.type === "tma") it.not_before = WINDOW_FROM[k];
+    if (it.finish && SUBMIT_ONLY.includes(k)) it.minutes = 15;
   }
   // all unit work done before each EMA window (with the buffer)
   const CONTENT_BY = { M348: "2027-03-05", MST374: "2027-04-09" };
@@ -121,7 +124,7 @@ function npOpts(H, R, extra) {
     if (!to || !b.from) continue;
     for (let d = b.from; d <= to; d = P.addDays(d, 1)) if (!md[d]) md[d] = b.module;
   }
-  return Object.assign({ settings: stWith(H, R), blocks: blocks(), paceRatio: paceRatio(), fixed: true, oneModule: true, unitStop: true, moduleDays: md,
+  return Object.assign({ evenDates: (S.settings.rules || {}).evenDates || [], settings: stWith(H, R), blocks: blocks(), paceRatio: paceRatio(), fixed: true, oneModule: true, unitStop: true, moduleDays: md,
     lastModule: "M248" }, extra || {});
 }
 function npFeasible(H, R, start, state, usedToday) {
@@ -1547,6 +1550,23 @@ if (!S.migUnitDays) {
 }
 // 27 Dec 2026: Tue 29 Dec and Fri 1 Jan are study days this once (no days off that week)
 if (!S.migWork1229) { const r = S.settings.rules; if (r) { r.workDates = Array.from(new Set((r.workDates || []).concat(["2026-12-29", "2027-01-01"]))); r.key = ""; } S.migWork1229 = true; save(); }
+// 27 Dec 2026: M348 Units 5–6 and TMA 03 spread evenly over 27 Dec – 3 Jan, finishing on the 3rd
+function evenSpread() {
+  const t = todayISO(), from = "2026-12-27", to = "2027-01-03";
+  if (S.migEven || t > to) return;
+  const ch = ITEMS.filter(i => i.module === "M348" && i.type !== "marker");
+  const fin = ch.findIndex(i => i.id === "M348-0166"), skip = new Set(skipList());
+  let tot = 0; for (let i = 0; i <= fin; i++) { const it = ch[i]; if (skip.has(it.id)) continue; tot += (it.minutes || 0) * (1 - Math.min(1, S.progress[it.id] || 0)); }
+  const days = []; for (let d = t < from ? from : t; d <= to; d = P.addDays(d, 1)) days.push(d);
+  const share = Math.ceil(tot / Math.max(0.2, paceRatio()) / days.length / 5) * 5;
+  const doneToday = (S.log || []).filter(l => l.d === t && BYID[l.id] && BYID[l.id].module !== "M348").reduce((a, l) => a + (l.b || 0), 0) / Math.max(0.2, paceRatio());
+  const st = S.settings; st.dayMins = Object.assign({}, st.dayMins);
+  for (const d of days) st.dayMins[d] = share + (d === t ? Math.round(doneToday) : 0);
+  st.rules.evenDates = days; st.rules.key = "";
+  S.deadlines = S.deadlines || {}; S.deadlines["M348|TMA 03"] = Object.assign({}, S.deadlines["M348|TMA 03"], { target: to });
+  if (S.today && S.today.date === t) S.today = null;
+  S.migEven = true; save();
+}
 // 27 Dec 2026: the gaps left in M348 Unit 4 are dropped (not going back to them)
 if (!S.migU4Drop) {
   S.skip = Array.from(new Set((S.skip || []).concat(["M348-0096", "M348-0097", "M348-0098", "M348-0099", "M348-0100", "M348-0101", "M348-0102"].filter(id => (S.progress[id] || 0) < 0.999))));
@@ -1602,6 +1622,7 @@ if (!S.mig1218 && S.deadlines && S.deadlines["M348|TMA 02"] && S.deadlines["M348
   S.mig1218 = true; if (S.today && !S.today.entries.some(e => e.done)) S.today = null; save();
 }
 rebuildItems();
+evenSpread();
 $("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); applySky(); });
 addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(applySky, 200); });
 setInterval(() => weather(), 15 * 60000);
