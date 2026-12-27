@@ -69,6 +69,8 @@ const NP_FROM = "2026-12-17", RAM_FROM = "2027-02-08", RAM_TO = "2027-03-08", PP
 const FLIGHTS = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-02-05", "2027-02-06", "2027-02-07"];
 const PLAN_CUT = { "MST374|TMA 03": "2027-04-09", "M348|EMA": "2027-04-25", "MST374|TMA 04": "2027-05-10" };
 const WINDOW_FROM = { "M348|EMA": "2027-03-11", "MST374|TMA 04": "2027-04-10" };
+// aimed at the cut-off itself (27 Dec 2026: MST374 TMA 02, after the switch to M348 until 3 Jan)
+const NO_BUFFER = ["MST374|TMA 02"];
 const M248_DAYS = { "TMA 03": 2, "TMA 04": 2, "TMA 05": 2, "TMA 06": 1 };
 const fmtH = m => { m = Math.round((m || 0) / 5) * 5; const h = Math.floor(m / 60), r = m % 60; return h + "h" + (r ? " " + r + "m" : ""); };
 function stWith(H, R) { const st = Object.assign({}, P.DEFAULT_SETTINGS, S.settings); st.rules = Object.assign({}, st.rules, { H, R }); return st; }
@@ -80,7 +82,8 @@ function newPlanItems(dl) {
     const k = it.module + "|" + it.tma;
     if (it.finish && it.module !== "M248" && dl[k]) {
       let cut = dl[k].cutoff; if (PLAN_CUT[k] && PLAN_CUT[k] < cut) cut = PLAN_CUT[k];
-      const b = bufferAt(cut); it.target = b ? studyDaysBack(cut, b) : cut;
+      const b = NO_BUFFER.includes(k) ? 0 : bufferAt(cut); it.target = b ? studyDaysBack(cut, b) : cut;
+      const own = (S.deadlines || {})[k]; if (own && own.target && own.target < it.target) it.target = own.target;
     }
     if (WINDOW_FROM[k] && it.type === "tma") it.not_before = WINDOW_FROM[k];
   }
@@ -111,15 +114,31 @@ function m248Days() {
 }
 function npOpts(H, R, extra) {
   const md = m248Days();
+  // days you've given to one module (e.g. M348 only until 3 Jan)
+  for (const b of S.blocks || []) {
+    if (!b.module || b.off) continue;
+    let to = b.to; if (!to && b.until) { const it = ITEMS.find(i => i.finish && i.module + "|" + i.tma === b.until); to = it ? (it.target || it.cutoff) : null; }
+    if (!to || !b.from) continue;
+    for (let d = b.from; d <= to; d = P.addDays(d, 1)) if (!md[d]) md[d] = b.module;
+  }
   return Object.assign({ settings: stWith(H, R), blocks: blocks(), paceRatio: paceRatio(), fixed: true, oneModule: true, unitStop: true, moduleDays: md,
     lastModule: "M248" }, extra || {});
 }
-function npFeasible(H, R, start, state) {
-  const days = P.plan(ITEMS, state, start, npOpts(H, R, { end: "2027-06-04" }));
+function npFeasible(H, R, start, state, usedToday) {
+  const o = npOpts(H, R, { end: "2027-06-04" });
+  // today only has what's left after the work already ticked today
+  if (usedToday) { const st = o.settings; const c = P.cap(start, st); if (c > 0) st.dayMins = Object.assign({}, st.dayMins, { [start]: Math.max(0, Math.round(c - usedToday)) }); }
+  const days = P.plan(ITEMS, state, start, o);
   const f = finishDates(days);
   // unit work must be done by its aimBy date
   const lastDay = {}; for (const d of days) for (const e of d.entries || []) { const it = BYID[e.id]; if (it && it.aimBy) lastDay[it.module] = d.date; }
   for (const it of ITEMS) if (it.aimBy && lastDay[it.module] && lastDay[it.module] > it.aimBy) return false;
+  // M248 TMAs must still be in by their cut-offs
+  for (const it of ITEMS) if (it.finish && it.module === "M248" && it.ownDay !== undefined) {}
+  for (const d of deadlines()) {
+    if (d.module !== "M248" || !M248_DAYS[d.tma]) continue; const k = "M248|" + d.tma;
+    if (submitted(k)) continue; if (!f[k] || f[k] > d.cutoff) return false;
+  }
   for (const it of ITEMS) {
     if (!it.finish || it.module === "M248" || !it.target) continue;
     const k = it.module + "|" + it.tma; if (submitted(k) || (S.skippedTMAs || {})[k]) continue;
@@ -134,15 +153,16 @@ function solveHours() {
   if (r.key === key) return false;
   const fresh = !(S.today && S.today.date === t);
   const start = fresh ? t : P.addDays(t, 1), state = fresh ? engineState() : projectedState();
+  const used = fresh ? (S.log || []).filter(l => l.d === t).reduce((a, l) => a + (l.b || 0), 0) / Math.max(0.2, paceRatio()) : 0;
   let lo = 60, hi = 720;
-  if (!npFeasible(hi, Math.round(hi / 2), start, state)) lo = hi;
-  else while (hi - lo > 5) { const mid = Math.round((lo + hi) / 2 / 5) * 5; if (npFeasible(mid, Math.round(mid / 2), start, state)) hi = mid; else lo = mid; }
+  if (!npFeasible(hi, Math.round(hi / 2), start, state, used)) lo = hi;
+  else while (hi - lo > 5) { const mid = Math.round((lo + hi) / 2 / 5) * 5; if (npFeasible(mid, Math.round(mid / 2), start, state, used)) hi = mid; else lo = mid; }
   let H = lo === 720 ? 720 : hi;
-  if (!S.hoursLock || t < RAM_FROM && H > S.hoursLock) S.hoursLock = Math.max(S.hoursLock || 0, H);
+  if (!S.hoursLock) S.hoursLock = H;
   H = Math.max(H, S.hoursLock);
   let rl = 15, rh = H;
-  if (!npFeasible(H, rh, start, state)) rl = rh;
-  else while (rh - rl > 5) { const mid = Math.round((rl + rh) / 2 / 5) * 5; if (npFeasible(H, mid, start, state)) rh = mid; else rl = mid; }
+  if (!npFeasible(H, rh, start, state, used)) rl = rh;
+  else while (rh - rl > 5) { const mid = Math.round((rl + rh) / 2 / 5) * 5; if (npFeasible(H, mid, start, state, used)) rh = mid; else rl = mid; }
   const R = Math.max(rh, 15);
   const changed = r.H !== H || r.R !== R;
   Object.assign(r, { H, R, key }); save();
@@ -1524,6 +1544,12 @@ if (!S.migUnitDays) {
     "2026-12-17": r("MST374-0066", "MST374-0079"),
     "2026-12-19": r("MST374-0080", "MST374-0091") });
   S.migUnitDays = true; save();
+}
+// 27 Dec 2026: the gaps left in M348 Unit 4 are dropped (not going back to them)
+if (!S.migU4Drop) {
+  S.skip = Array.from(new Set((S.skip || []).concat(["M348-0096", "M348-0097", "M348-0098", "M348-0099", "M348-0100", "M348-0101", "M348-0102"].filter(id => (S.progress[id] || 0) < 0.999))));
+  if (S.today && S.today.date === todayISO()) S.today = null; // rebuild today's list as an M348 day (ticked items stay)
+  S.migU4Drop = true; save();
 }
 // 17 Dec 2026: the new plan (see "the plan from 17 Dec 2026" above)
 if (!S.migNewPlan) {

@@ -214,7 +214,7 @@
           if (opts.allowed && !opts.allowed(m, d)) continue;
           const it = nextOf(m, d); if (!it) continue;
           // a module saved for last only starts once the others have nothing left (its own set-aside days aside)
-          if (opts.lastModule === m && !(opts.moduleDays && opts.moduleDays[d] === m && it.ownDay) && MODULES.some(o => o !== m && ch[o].some(x => R[x.id]))) continue;
+          if (opts.lastModule === m && !it.ownDay && MODULES.some(o => o !== m && ch[o].some(x => R[x.id]))) continue;
           const a = aim[it.id];
           if (!pick || a < pick.a || (a === pick.a && m === prevMod)) pick = { m, it, a };
         }
