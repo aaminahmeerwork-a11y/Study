@@ -28,6 +28,7 @@
     const r = st.rules, skip = st.skipDates || [];
     const wd = weekday(s), mon = addDays(s, -((wd + 6) % 7));
     const own = []; for (let i = 0; i < 7; i++) { const x = addDays(mon, i); if (skip.includes(x)) own.push(x); }
+    if ((r.workDates || []).includes(s)) return false;
     if (own.length >= 2) return false;
     const def = r.defOff || [2, 5];
     if (own.length === 1) { const keep = weekday(own[0]) === 5 ? 2 : 5; return wd === keep; }

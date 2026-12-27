@@ -149,7 +149,7 @@ function npFeasible(H, R, start, state, usedToday) {
 // the least hours a day that meet every aim; Ramadan gets half, or less if you're ahead (more only if you're behind)
 function solveHours() {
   const t = todayISO(), r = S.settings.rules;
-  const key = t + "|" + JSON.stringify(S.settings.skipDates) + "|" + JSON.stringify(S.skip) + "|" + JSON.stringify(S.deadlines);
+  const key = t + "|" + JSON.stringify(S.settings.skipDates) + "|" + JSON.stringify(r.workDates || []) + "|" + JSON.stringify(S.skip) + "|" + JSON.stringify(S.deadlines);
   if (r.key === key) return false;
   const fresh = !(S.today && S.today.date === t);
   const start = fresh ? t : P.addDays(t, 1), state = fresh ? engineState() : projectedState();
@@ -1545,6 +1545,8 @@ if (!S.migUnitDays) {
     "2026-12-19": r("MST374-0080", "MST374-0091") });
   S.migUnitDays = true; save();
 }
+// 27 Dec 2026: Tue 29 Dec and Fri 1 Jan are study days this once (no days off that week)
+if (!S.migWork1229) { const r = S.settings.rules; if (r) { r.workDates = Array.from(new Set((r.workDates || []).concat(["2026-12-29", "2027-01-01"]))); r.key = ""; } S.migWork1229 = true; save(); }
 // 27 Dec 2026: the gaps left in M348 Unit 4 are dropped (not going back to them)
 if (!S.migU4Drop) {
   S.skip = Array.from(new Set((S.skip || []).concat(["M348-0096", "M348-0097", "M348-0098", "M348-0099", "M348-0100", "M348-0101", "M348-0102"].filter(id => (S.progress[id] || 0) < 0.999))));
