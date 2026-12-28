@@ -103,9 +103,16 @@ function newPlanItems(dl) {
   const exi = ITEMS.findIndex(i => i.id === "M248-EXAM");
   ITEMS = ITEMS.filter(i => !/^M248-EXREV/.test(i.id));
   const exCut = (dl["M248|Exam"] || {}).cutoff || "2027-06-04";
-  const pp = []; for (let n = 1; n <= 80; n++) pp.push({ id: "M248-PP-" + String(n).padStart(2, "0"), module: "M248", type: "tma", tma: "Exam", minutes: 180, title: "Past paper " + n, sub: "Do a full past paper, then mark it", not_after: P.addDays(exCut, -2) });
+  const pp = []; let n = 0; const ppId = () => "M248-PP-" + String(++n).padStart(2, "0");
+  // 1) revision by unit, using the past-paper questions sorted by unit
+  M248_UNITS.forEach(([u, t, q]) => pp.push({ id: ppId(), module: "M248", type: "tma", tma: "Exam", minutes: 180, title: "Unit " + u + " revision: past-paper questions", sub: t + " (" + q + " questions from past papers; do as many as you can in the time)", file: "materials/m248-past-papers/by-unit/Unit_" + String(u).padStart(2, "0") + "_all_papers.pdf", extras: n === 0 ? [{ title: "Question list by unit (spreadsheet)", file: "materials/m248-past-papers/M248_master_breakdown.xlsx" }] : undefined, not_after: P.addDays(exCut, -2) }));
+  // 2) full past papers, newest first; 3) a second go at each paper, newest first
+  M248_PAPERS.forEach(([f, lab]) => pp.push({ id: ppId(), module: "M248", type: "tma", tma: "Exam", minutes: 180, title: "Past paper: " + lab, sub: "Do the full paper under exam timing, then mark it", file: "materials/m248-past-papers/" + f, not_after: P.addDays(exCut, -2) }));
+  M248_PAPERS.forEach(([f, lab]) => pp.push({ id: ppId(), module: "M248", type: "tma", tma: "Exam", minutes: 180, title: "Second go: " + lab + " paper", sub: "Redo it without looking at your first attempt, then mark it", file: "materials/m248-past-papers/" + f, not_after: P.addDays(exCut, -2) }));
   const ei = ITEMS.findIndex(i => i.id === "M248-EXAM"); if (ei >= 0) { ITEMS.splice(ei, 0, ...pp); ITEMS[ei + pp.length].not_before = P.addDays((dl["M248|Exam"] || {}).cutoff || "2027-06-04", -1); }
 }
+const M248_UNITS = [[1, "Exploring and interpreting data", 65], [2, "Modelling variation", 46], [3, "Models for discrete data", 26], [4, "Population means and variances", 16], [5, "Events occurring at random and population quantiles", 32], [6, "Normal distributions", 29], [7, "Point estimation", 30], [8, "Interval estimation", 59], [9, "Testing hypotheses", 58], [10, "Nonparametric and goodness-of-fit tests", 21], [11, "Regression", 38], [12, "Transformations and the modelling process", 22]];
+const M248_PAPERS = [["M248-202506.pdf", "June 2025"], ["M248-202406.pdf", "June 2024"], ["M248-202306.pdf", "June 2023"], ["M248-202206.pdf", "June 2022"], ["M248-202106.pdf", "June 2021"], ["M248-202006.pdf", "June 2020"], ["M248-201906.pdf", "June 2019"], ["M248-201806.pdf", "June 2018"], ["M248-201706.pdf", "June 2017"], ["M248-201606.pdf", "June 2016"], ["M248-201506.pdf", "June 2015"], ["M248-201406.pdf", "June 2014"], ["M248-201306.pdf", "June 2013"], ["M248-201210.pdf", "Oct 2012"], ["M248-201110.pdf", "Oct 2011"], ["M248-201010.pdf", "Oct 2010"], ["M248-200910.pdf", "Oct 2009"], ["M248-200810.pdf", "Oct 2008"], ["M248-200710.pdf", "Oct 2007"], ["M248-200610.pdf", "Oct 2006"], ["M248-200510.pdf", "Oct 2005"], ["M248-200410.pdf", "Oct 2004"], ["M248-200310.pdf", "Oct 2003"]];
 // the days given to M248 TMAs: the study days just before each cut-off
 function m248Days() {
   const out = {};
