@@ -92,7 +92,7 @@ function newPlanItems(dl) {
   }
   // all unit work done before each EMA window (with the buffer)
   const CONTENT_BY = { M348: "2027-03-05", MST374: "2027-04-09" };
-  for (const m of Object.keys(CONTENT_BY)) { const by = studyDaysBack(CONTENT_BY[m], bufferAt(CONTENT_BY[m])); for (const it of ITEMS) if (it.module === m && it.type !== "tma" && it.type !== "marker" && it.tma !== "UNIT10") it.aimBy = by; }
+  for (const m of Object.keys(CONTENT_BY)) { const by = (S.settings.rules || {}).contentNoBuffer ? CONTENT_BY[m] : studyDaysBack(CONTENT_BY[m], bufferAt(CONTENT_BY[m])); for (const it of ITEMS) if (it.module === m && it.type !== "tma" && it.type !== "marker" && it.tma !== "UNIT10") it.aimBy = by; }
   // each M248 TMA can only be worked on from its own first day
   for (const t of Object.keys(M248_DAYS)) {
     const d = dl["M248|" + t]; if (!d) continue;
@@ -117,8 +117,20 @@ function m248Days() {
 }
 function npOpts(H, R, extra) {
   const md = m248Days();
+  // alternating modules: blocks of `len` study days, M348 and MST374 taking turns (M248 days stay as they are)
+  const alt = (S.settings.rules || {}).alternate;
+  if (alt) {
+    // phases: [{from, len}] — len study days per module turn (0 = no alternating, plan picks freely)
+    const phases = alt.phases || [{ from: alt.from, len: alt.len }];
+    let i = 0, cur = 0; const st = stWith(H, R);
+    for (let d = phases[0].from; d <= "2027-06-04"; d = P.addDays(d, 1)) {
+      const ph = phases.filter(p => p.from <= d).pop(); if (!ph || !ph.len) continue;
+      if (P.cap(d, st) <= 0 || md[d]) continue;
+      md[d] = alt.order[cur]; if (++i >= ph.len) { i = 0; cur = 1 - cur; }
+    }
+  }
   // days you've given to one module (e.g. M348 only until 3 Jan)
-  for (const b of S.blocks || []) {
+  if (!alt) for (const b of S.blocks || []) {
     if (!b.module || b.off) continue;
     let to = b.to; if (!to && b.until) { const it = ITEMS.find(i => i.finish && i.module + "|" + i.tma === b.until); to = it ? (it.target || it.cutoff) : null; }
     if (!to || !b.from) continue;
@@ -1547,6 +1559,21 @@ if (!S.migUnitDays) {
     "2026-12-17": r("MST374-0066", "MST374-0079"),
     "2026-12-19": r("MST374-0080", "MST374-0091") });
   S.migUnitDays = true; save();
+}
+// 28 Dec 2026: modules alternate — 1 day each until MST374 TMA 02 is in (13 Jan), then 2 days each until Ramadan,
+// then the plan picks one module a day by deadline again.
+// Replaces the M348-only week and the even spread to 3 Jan.
+if (!S.migAltC) {
+  const r = S.settings.rules;
+  if (r) {
+    r.alternate = { order: ["M348", "MST374"], phases: [{ from: "2026-12-28", len: 1 }, { from: "2027-01-14", len: 2 }, { from: "2027-02-08", len: 0 }] };
+    r.evenDates = []; r.key = "";
+    const dm = Object.assign({}, S.settings.dayMins); for (const d of Object.keys(dm)) if (d >= "2026-12-27" && d <= "2027-01-03") delete dm[d]; S.settings.dayMins = dm;
+  }
+  if (S.deadlines && S.deadlines["M348|TMA 03"]) S.deadlines["M348|TMA 03"].target = "2027-01-23";
+  S.migEven = true;
+  if (S.today && S.today.date === todayISO()) S.today = null;
+  S.migAltC = true; save();
 }
 // 27 Dec 2026: Tue 29 Dec and Fri 1 Jan are study days this once (no days off that week)
 if (!S.migWork1229) { const r = S.settings.rules; if (r) { r.workDates = Array.from(new Set((r.workDates || []).concat(["2026-12-29", "2027-01-01"]))); r.key = ""; } S.migWork1229 = true; save(); }
