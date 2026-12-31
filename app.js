@@ -133,6 +133,7 @@ function npOpts(H, R, extra) {
     for (let d = phases[0].from; d <= "2027-06-04"; d = P.addDays(d, 1)) {
       const ph = phases.filter(p => p.from <= d).pop(); if (!ph || !ph.len) continue;
       if (P.cap(d, st) <= 0 || md[d]) continue;
+      const ov = (alt.dayModule || {})[d]; if (ov && alt.order.includes(ov)) { cur = alt.order.indexOf(ov); i = 0; }
       md[d] = alt.order[cur]; if (++i >= ph.len) { i = 0; cur = 1 - cur; }
     }
   }
@@ -1059,9 +1060,7 @@ function renderQuotes() {
   const qb = $("#quotesBox"); if (!qb) return;
   qb.innerHTML = `
   <div class="grid g3">${Q.map((q, i) => `<section class="card" style="background:${tints[i % tints.length]};gap:10px"><blockquote style="margin:0;font-size:18px;line-height:1.45;font-weight:700">“${esc(q.q)}”</blockquote><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><span class="small muted">${esc(q.s)}</span><button class="btn line" style="min-height:32px;padding:4px 10px;font-size:12px;border-color:rgba(0,0,0,.15)" data-qdel="${i}" aria-label="Remove this quote">Remove</button></div></section>`).join("")}</div>
-  <section class="card"><h2>Add quotes</h2><label class="sr" for="q-paste">Paste an email or text</label><textarea class="in" id="q-paste" rows="4" placeholder="Paste an email or any text with quotes"></textarea>
-    <div class="row"><button class="btn pri" id="q-find">Find quotes</button></div><div id="q-found"></div></section>`;
-  $("#q-find").addEventListener("click", findQuotes);
+`;
   $$("[data-qdel]").forEach(b => b.addEventListener("click", () => { const q = allQuotes()[+b.dataset.qdel]; if (!q) return; if ((S.quotes || []).some(x => x.q === q.q)) S.quotes = S.quotes.filter(x => x.q !== q.q); else S.quoteHidden = (S.quoteHidden || []).concat(q.q); save(); renderQuotes(); toast("Quote removed."); }));
 }
 
@@ -1294,7 +1293,6 @@ function applyTexture() {
 function renderSettings() {
   const st = S.settings, f = factors();
   $("#view").innerHTML = `<h1>Settings</h1>
-  <div id="plannerBox" style="display:flex;flex-direction:column;gap:18px"></div>
   <section class="card"><h2>Badges</h2><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr))">${badgesHtml()}</div></section>
 
   <section class="card"><h2>Pattern</h2><div class="texgrid">${TEXTURES.map(([k, n]) => { const t = texCSS(k, true); return `<button class="texopt" data-tex="${k}" aria-pressed="${(S.texture || "plain") === k}"><span class="texsw" style="background-image:${t.image.replace(/"/g, "&quot;")};background-repeat:${t.repeat || "repeat"}"></span>${n}</button>`; }).join("")}</div></section>
@@ -1310,16 +1308,11 @@ function renderSettings() {
   <section class="card"><h2>Location</h2><div class="small">${esc((S.loc || {}).name || "Madinah")}</div>
     <div class="row"><label class="f">Town or city<input class="in" id="s-loc" placeholder="e.g. Bradford" style="width:220px"></label><button class="btn" id="s-locgo">Set</button><button class="btn line" id="s-locme">Use my location</button></div></section>
 
-  <section class="card"><h2>Claude API key</h2>
-    <label class="f">Key<input class="in" type="password" id="s-key" value="${esc(apiKey())}" placeholder="sk-ant-…" autocomplete="off"></label>
-    <label class="f">Model<input class="in" id="s-model" value="${esc(S.model || "claude-sonnet-5-5")}"></label>
-    <div class="row"><button class="btn pri" id="s-savekey">Save</button>${apiKey() ? `<button class="btn line" id="s-delkey">Remove key</button>` : ""}</div></section>
 
   <section class="card"><h2>Your study folder</h2><div class="small">${folderState === "ok" ? "Connected" : "Not connected"}</div><div class="row"><button class="btn" id="s-folder">${folderState === "ok" ? "Change folder" : "Connect folder"}</button></div></section>
 
   <section class="card"><h2>Backup</h2><div class="small">Last backup: ${S.lastBackup ? new Date(S.lastBackup).toLocaleDateString("en-GB") : "never"}${!S.lastBackup || Date.now() - S.lastBackup > 7 * 864e5 ? ` <span class="tag">due</span>` : ""}</div>
     <div class="row"><button class="btn pri" id="s-backup">Back up now</button><label class="btn" for="s-restore">Restore a backup</label><input type="file" id="s-restore" accept=".json,application/json" class="sr"></div></section>`;
-  renderPlanner();
   $("#p-work").addEventListener("change", e => { S.pomo.work = Math.max(5, Math.min(90, +e.target.value || 25)); save(); });
   $("#p-brk").addEventListener("change", e => { S.pomo.brk = Math.max(1, Math.min(30, +e.target.value || 5)); save(); });
   $("#p-bm").addEventListener("change", e => { S.timer.breakMin = Math.max(1, Math.min(60, +e.target.value || 10)); save(); });
@@ -1333,8 +1326,6 @@ function renderSettings() {
     navigator.geolocation.getCurrentPosition(p => { S.loc = { name: "My location", lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3) }; save(); weather(true); renderSettings(); toast("Location set."); }, () => toast("Couldn't get your location."));
   });
   $$("[data-tex]").forEach(b => b.addEventListener("click", () => { S.texture = b.dataset.tex; save(); applyTexture(); renderSettings(); }));
-  $("#s-savekey").addEventListener("click", () => { try { localStorage.setItem(KEYKEY, $("#s-key").value.trim()); } catch (e) { /* */ } S.model = $("#s-model").value.trim() || "claude-sonnet-5-5"; save(); toast("Saved."); renderSettings(); });
-  const dk = $("#s-delkey"); if (dk) dk.addEventListener("click", () => { try { localStorage.removeItem(KEYKEY); } catch (e) { /* */ } toast("Key removed."); renderSettings(); });
   $("#s-addoff").addEventListener("click", () => { const a = $("#s-sf").value, b = $("#s-st").value || a; if (!a) return; const set = new Set(st.skipDates || []); for (let d = a, g = 0; d <= b && g < 200; d = P.addDays(d, 1), g++) set.add(d); st.skipDates = Array.from(set); S.today = null; invalidate(); save(); renderSettings(); toast("Days off added."); });
   $$("[data-unskip]").forEach(b => b.addEventListener("click", () => { st.skipDates = st.skipDates.filter(d => d !== b.dataset.unskip); S.today = null; invalidate(); save(); renderSettings(); }));
   $("#s-folder").addEventListener("click", connectFolder);
@@ -1586,6 +1577,8 @@ if (!S.migAltC) {
 }
 // 27 Dec 2026: Tue 29 Dec and Fri 1 Jan are study days this once (no days off that week)
 if (!S.migWork1229) { const r = S.settings.rules; if (r) { r.workDates = Array.from(new Set((r.workDates || []).concat(["2026-12-29", "2027-01-01"]))); r.key = ""; } S.migWork1229 = true; save(); }
+// 31 Dec 2026: today is an MST374 day (the turns carry on from here)
+if (!S.migMst1231) { const r = S.settings.rules; if (r && r.alternate) { r.alternate.dayModule = Object.assign({}, r.alternate.dayModule, { "2026-12-31": "MST374" }); r.key = ""; } if (S.today && S.today.date === "2026-12-31") S.today = null; S.migMst1231 = true; save(); }
 // 27 Dec 2026: M348 Units 5–6 and TMA 03 spread evenly over 27 Dec – 3 Jan, finishing on the 3rd
 function evenSpread() {
   const t = todayISO(), from = "2026-12-27", to = "2027-01-03";
