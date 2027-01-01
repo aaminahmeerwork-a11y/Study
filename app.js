@@ -97,6 +97,7 @@ function newPlanItems(dl) {
   for (const t of Object.keys(M248_DAYS)) {
     const d = dl["M248|" + t]; if (!d) continue;
     let x = d.cutoff; for (let k = 0; k < M248_DAYS[t]; k++) x = studyDaysBack(x, 1);
+    const own = ((S.settings.rules || {}).m248Dates || {})[t]; if (own && own.length) x = own[0];
     for (const it of ITEMS) if (it.module === "M248" && it.tma === t && it.type === "tma") { it.not_before = x; it.ownDay = true; }
   }
   // M248 exam: past papers only, from when the other two modules are done
@@ -118,10 +119,14 @@ function m248Days() {
   const out = {};
   for (const t of Object.keys(M248_DAYS)) {
     const d = deadlines().find(x => x.module === "M248" && x.tma === t); if (!d || submitted("M248|" + t)) continue;
+    const own = ((S.settings.rules || {}).m248Dates || {})[t];
+    if (own && own.length) { for (const x of own) out[x] = "M248"; continue; }
     let x = d.cutoff; for (let k = 0; k < M248_DAYS[t]; k++) { x = studyDaysBack(x, 1); out[x] = "M248"; }
   }
   return out;
 }
+// one module only from a date until one of its TMAs is finished (e.g. M348 only until TMA 03 is in)
+function holdOpt() { const h = (S.settings.rules || {}).hold; if (!h) return null; const f = ITEMS.find(i => i.finish && i.module + "|" + i.tma === h.until); return f ? { module: h.module, from: h.from, finishId: f.id } : null; }
 function npOpts(H, R, extra) {
   const md = m248Days();
   // alternating modules: blocks of `len` study days, M348 and MST374 taking turns (M248 days stay as they are)
@@ -145,7 +150,7 @@ function npOpts(H, R, extra) {
     for (let d = b.from; d <= to; d = P.addDays(d, 1)) if (!md[d]) md[d] = b.module;
   }
   return Object.assign({ evenDates: (S.settings.rules || {}).evenDates || [], settings: stWith(H, R), blocks: blocks(), paceRatio: paceRatio(), fixed: true, oneModule: true, unitStop: true, moduleDays: md,
-    lastModule: "M248" }, extra || {});
+    lastModule: "M248", hold: holdOpt() }, extra || {});
 }
 function npFeasible(H, R, start, state, usedToday) {
   const o = npOpts(H, R, { end: "2027-06-04" });
@@ -241,7 +246,7 @@ function paceRatio() {
   if (rs.length < 3) return tickPace() / normalCap();
   return rs[Math.floor(rs.length / 2)];
 }
-function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {}, moved: S.moved || {} }, extra || {}); }
+function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {}, moved: Object.assign({}, S.pins || {}, S.moved || {}) }, extra || {}); }
 function projectedState() {
   const st = engineState(); const prog = Object.assign({}, S.progress);
   if (S.today) for (const e of S.today.entries) if (!e.done && !e.stretch) P.applyEntry(prog, ITEMS, e, st.factor[BYID[e.id].type] || 1);
@@ -318,7 +323,7 @@ const STRETCH_UNTIL = "2027-06-04";
 function addStretch() {
   const T = S.today; if (!T || T.date > STRETCH_UNTIL || T.kind !== "work" || !T.entries.length) return;
   if (T.entries.some(e => { const it = BYID[e.id]; return it && it.finish && /^TMA/.test(it.tma || ""); })) return;
-  const st = engineState(); let m = BYID[T.entries[T.entries.length - 1].id].module;
+  const st = engineState(); const own = T.entries.filter(x => !(S.moved || {})[x.id]); let m = BYID[(own.length ? own : T.entries)[(own.length ? own : T.entries).length - 1].id].module;
   for (let k = 0; k < 2; k++) {
     let e = P.nextEntry(ITEMS, st, m, T.entries, T.date);
     if (!e && !S.settings.rules) for (const m2 of MODS) { if (m2 === m) continue; e = P.nextEntry(ITEMS, st, m2, T.entries, T.date); if (e) { m = m2; break; } }
@@ -1602,27 +1607,41 @@ function evenSpread() {
   if (S.today && S.today.date === t) S.today = null;
   S.migEven = true; save();
 }
-// 1 Jan 2027: 1–4 Jan are all MST374, finishing TMA 02 by the 4th, with the work spread equally over the four days
-// (the M348 TMA question she moved to today counts in today's share)
+// 1 Jan 2027: 1–4 Jan are all MST374 and TMA 02 is fully finished and submitted on the 4th, the work spread equally
+// over the four days (the M348 TMA question she moved to today counts in today's share).
+// Then: 5 Jan off, 6 Jan M248 TMA 03 (all of it, submitted that day), then M348 only until its TMA 03 is submitted.
 function mstSpread() {
-  const t = todayISO(), from = "2027-01-01", to = "2027-01-04";
-  if (S.migMstSpread || t > to) return;
+  const t = todayISO(), from = "2027-01-01", to = "2027-01-04", m248Day = "2027-01-06";
+  if (S.migMstSpread2 || t > to) return;
   const r = S.settings.rules; if (!r) return;
   if (r.alternate) { const dm = Object.assign({}, r.alternate.dayModule); for (let d = from; d <= to; d = P.addDays(d, 1)) dm[d] = "MST374"; r.alternate.dayModule = dm; }
+  r.m248Dates = Object.assign({}, r.m248Dates, { "TMA 03": [m248Day] });
+  r.hold = { module: "M348", from: "2027-01-07", until: "M348|TMA 03" };
   const skip = new Set(skipList()), left = it => (it.minutes || 0) * (1 - Math.min(1, S.progress[it.id] || 0));
+  const days = []; for (let d = t < from ? from : t; d <= to; d = P.addDays(d, 1)) days.push(d);
+  // everything left up to and including TMA 02's submit, pinned to the four days in order, equal time each
   const ch = ITEMS.filter(i => i.module === "MST374" && i.type !== "marker");
   const fin = ch.findIndex(i => i.finish && i.tma === "TMA 02");
-  let tot = 0; for (let i = 0; i <= fin; i++) if (!skip.has(ch[i].id)) tot += left(ch[i]);
-  for (const id of Object.keys(S.moved || {})) { const it = BYID[id]; if (it && S.moved[id] >= t && S.moved[id] <= to && it.module !== "MST374") tot += left(it); }
-  const days = []; for (let d = t < from ? from : t; d <= to; d = P.addDays(d, 1)) days.push(d);
-  const pr = Math.max(0.2, paceRatio()), share = Math.ceil(tot * 1.08 / pr / days.length / 5) * 5;
-  const doneToday = (S.log || []).filter(l => l.d === t).reduce((a, l) => a + (l.b || 0), 0) / pr;
+  const todo = []; for (let i = 0; i <= fin; i++) if (!skip.has(ch[i].id) && left(ch[i]) > 0) todo.push(ch[i]);
+  const moved = Object.keys(S.moved || {}).filter(id => BYID[id] && S.moved[id] === t && BYID[id].module !== "MST374" && left(BYID[id]) > 0);
+  const doneToday = (S.log || []).filter(l => l.d === t).reduce((a, l) => a + (l.b || 0), 0);
+  const all = todo.reduce((a, it) => a + left(it), 0) + moved.reduce((a, id) => a + left(BYID[id]), 0) + doneToday;
+  const per = all / days.length; S.pins = {};
+  let k = 0, acc = doneToday + moved.reduce((a, id) => a + left(BYID[id]), 0);
+  for (const it of todo) {
+    const m = left(it);
+    if (k < days.length - 1 && acc > 0 && acc + m / 2 > per) { k++; acc = 0; }
+    S.pins[it.id] = days[k]; acc += m;
+  }
+  // 6 Jan: the whole of M248 TMA 03
+  for (const it of ITEMS) if (it.module === "M248" && it.tma === "TMA 03" && it.type === "tma" && !skip.has(it.id) && left(it) > 0) S.pins[it.id] = m248Day;
+  // nothing else added on those days (the pinned work fills them)
   const st = S.settings; st.dayMins = Object.assign({}, st.dayMins);
-  for (const d of days) st.dayMins[d] = share + (d === t ? Math.round(doneToday) : 0);
-  r.evenDates = days; r.workDates = Array.from(new Set((r.workDates || []).concat(days))); r.key = "";
+  for (const d of days.concat([m248Day])) st.dayMins[d] = 1;
+  r.evenDates = []; r.workDates = Array.from(new Set((r.workDates || []).concat(days, [m248Day]))); r.key = "";
   S.deadlines = S.deadlines || {}; S.deadlines["MST374|TMA 02"] = Object.assign({}, S.deadlines["MST374|TMA 02"], { target: to });
   if (S.today && S.today.date === t) S.today = null;
-  S.migMstSpread = true; save();
+  S.migMstSpread = true; S.migMstSpread2 = true; save();
 }
 // 27 Dec 2026: the gaps left in M348 Unit 4 are dropped (not going back to them)
 if (!S.migU4Drop) {
@@ -1679,7 +1698,7 @@ if (!S.mig1218 && S.deadlines && S.deadlines["M348|TMA 02"] && S.deadlines["M348
   S.mig1218 = true; if (S.today && !S.today.entries.some(e => e.done)) S.today = null; save();
 }
 rebuildItems();
-evenSpread(); mstSpread();
+evenSpread(); if (!S.migMstSpread2) { mstSpread(); rebuildItems(); invalidate(); }
 $("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); applySky(); });
 addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(applySky, 200); });
 setInterval(() => weather(), 15 * 60000);

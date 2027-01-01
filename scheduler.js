@@ -200,6 +200,7 @@
         c = Math.round(Math.max(Math.min(opts.floor || 0, c0), Math.min(cm, want)));
       } else if (opts.fixed) c = c0; else c = Math.round(c0 * boost(d));
       let excl = (opts.moduleDays && opts.moduleDays[d]) || (opts.exclusive && d >= opts.exclusive.from && d <= opts.exclusive.to ? opts.exclusive.module : null);
+      if (opts.hold && d >= opts.hold.from && R[opts.hold.finishId] && excl !== "M248") excl = opts.hold.module;
       let lock = null, lastUnit = null;
       let left = c; const entries = [], used = {};
       for (const id of forced) {
