@@ -1579,6 +1579,12 @@ if (!S.migAltC) {
 if (!S.migWork1229) { const r = S.settings.rules; if (r) { r.workDates = Array.from(new Set((r.workDates || []).concat(["2026-12-29", "2027-01-01"]))); r.key = ""; } S.migWork1229 = true; save(); }
 // 31 Dec 2026: today is an MST374 day (the turns carry on from here)
 if (!S.migMst1231) { const r = S.settings.rules; if (r && r.alternate) { r.alternate.dayModule = Object.assign({}, r.alternate.dayModule, { "2026-12-31": "MST374" }); r.key = ""; } if (S.today && S.today.date === "2026-12-31") S.today = null; S.migMst1231 = true; save(); }
+// 1 Jan 2027: today is an MST374 day too, plus the M348 TMA question she moved
+if (!S.migMst0101) {
+  const r = S.settings.rules; if (r && r.alternate) { r.alternate.dayModule = Object.assign({}, r.alternate.dayModule, { "2027-01-01": "MST374" }); r.key = ""; }
+  const pm = Object.fromEntries((window.PLAN.items || []).map(i => [i.id, i])); for (const id of Object.keys(S.moved || {})) { const it = pm[id]; if (it && it.module === "M348" && it.tma && !it.finish && (S.progress[id] || 0) < 0.999) S.moved[id] = "2027-01-01"; }
+  if (S.today && S.today.date === "2027-01-01") S.today = null; S.migMst0101 = true; save();
+}
 // 27 Dec 2026: M348 Units 5–6 and TMA 03 spread evenly over 27 Dec – 3 Jan, finishing on the 3rd
 function evenSpread() {
   const t = todayISO(), from = "2026-12-27", to = "2027-01-03";

@@ -1,6 +1,6 @@
 /* Offline support: the app works without wifi (the AI planner and weather need internet). */
-const CACHE = "study-v49";
-const CORE = ["./", "index.html", "app.js?v=49", "scheduler.js?v=49", "data.js?v=49", "manifest.webmanifest", "icon.svg", "dancing-script.woff2"];
+const CACHE = "study-v50";
+const CORE = ["./", "index.html", "app.js?v=50", "scheduler.js?v=50", "data.js?v=50", "manifest.webmanifest", "icon.svg", "dancing-script.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
