@@ -246,7 +246,7 @@ function paceRatio() {
   if (rs.length < 3) return tickPace() / normalCap();
   return rs[Math.floor(rs.length / 2)];
 }
-function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {}, moved: Object.assign({}, S.pins || {}, S.moved || {}) }, extra || {}); }
+function engineState(extra) { return Object.assign({ progress: S.progress, factor: factors(), lastStudied: S.lastStudied, skip: skipList(), later: S.later || {}, moved: S.moved || {}, pins: S.pins || {} }, extra || {}); }
 function projectedState() {
   const st = engineState(); const prog = Object.assign({}, S.progress);
   if (S.today) for (const e of S.today.entries) if (!e.done && !e.stretch) P.applyEntry(prog, ITEMS, e, st.factor[BYID[e.id].type] || 1);
@@ -289,7 +289,7 @@ function ensureToday() {
   const day = P.plan(ITEMS, engineState(), t, planOpts({ maxDays: 1 }))[0];
   const keptIds = new Set(kept.map(e => e.id));
   let fresh = day && day.entries ? day.entries.filter(e => !keptIds.has(e.id)).map(e => Object.assign(e, { done: false })) : [];
-  if (kept.length && day && day.cap) { let room = day.cap - kept.filter(e => e.done).reduce((a, e) => a + (e.mins || 0), 0); fresh = fresh.filter(e => { if (room <= 0) return false; room -= e.mins; return true; }); }
+  if (kept.length && day && day.cap) { let room = day.cap - kept.filter(e => e.done).reduce((a, e) => a + (e.mins || 0), 0); fresh = fresh.filter(e => { if (e.moved) return true; if (room <= 0) return false; room -= e.mins; return true; }); }
   S.today = { date: t, module: day ? day.module || null : kept.length ? BYID[kept[0].id].module : null, kind: !day ? (kept.length ? "work" : "done") : day.off && !kept.length ? "off" : day.free && !kept.length ? "free" : "work",
     entries: kept.concat(fresh), sig: planSig() };
   // if today's work is already done, don't hand out tomorrow's items as extras
@@ -1612,7 +1612,9 @@ function evenSpread() {
 // Then: 5 Jan off, 6 Jan M248 TMA 03 (all of it, submitted that day), then M348 only until its TMA 03 is submitted.
 function mstSpread() {
   const t = todayISO(), from = "2027-01-01", to = "2027-01-04", m248Day = "2027-01-06";
-  if (S.migMstSpread2 || t > to) return;
+  if (S.migMstSpread4 || t > to) return;
+  // no M348 on these days: the M348 question that was moved here goes back into the M348 work, in its normal place
+  for (const id of Object.keys(S.moved || {})) { const it = BYID[id]; if (it && it.module !== "MST374" && S.moved[id] >= from && S.moved[id] <= to) delete S.moved[id]; }
   const r = S.settings.rules; if (!r) return;
   if (r.alternate) { const dm = Object.assign({}, r.alternate.dayModule); for (let d = from; d <= to; d = P.addDays(d, 1)) dm[d] = "MST374"; r.alternate.dayModule = dm; }
   r.m248Dates = Object.assign({}, r.m248Dates, { "TMA 03": [m248Day] });
@@ -1624,10 +1626,10 @@ function mstSpread() {
   const fin = ch.findIndex(i => i.finish && i.tma === "TMA 02");
   const todo = []; for (let i = 0; i <= fin; i++) if (!skip.has(ch[i].id) && left(ch[i]) > 0) todo.push(ch[i]);
   const moved = Object.keys(S.moved || {}).filter(id => BYID[id] && S.moved[id] === t && BYID[id].module !== "MST374" && left(BYID[id]) > 0);
-  const doneToday = (S.log || []).filter(l => l.d === t).reduce((a, l) => a + (l.b || 0), 0);
-  const all = todo.reduce((a, it) => a + left(it), 0) + moved.reduce((a, id) => a + left(BYID[id]), 0) + doneToday;
+  // what's already been done today doesn't count: only the work still to do is split
+  const all = todo.reduce((a, it) => a + left(it), 0) + moved.reduce((a, id) => a + left(BYID[id]), 0);
   const per = all / days.length; S.pins = {};
-  let k = 0, acc = doneToday + moved.reduce((a, id) => a + left(BYID[id]), 0);
+  let k = 0, acc = moved.reduce((a, id) => a + left(BYID[id]), 0);
   for (const it of todo) {
     const m = left(it);
     if (k < days.length - 1 && acc > 0 && acc + m / 2 > per) { k++; acc = 0; }
@@ -1641,7 +1643,7 @@ function mstSpread() {
   r.evenDates = []; r.workDates = Array.from(new Set((r.workDates || []).concat(days, [m248Day]))); r.key = "";
   S.deadlines = S.deadlines || {}; S.deadlines["MST374|TMA 02"] = Object.assign({}, S.deadlines["MST374|TMA 02"], { target: to });
   if (S.today && S.today.date === t) S.today = null;
-  S.migMstSpread = true; S.migMstSpread2 = true; save();
+  S.migMstSpread = true; S.migMstSpread2 = true; S.migMstSpread3 = true; S.migMstSpread4 = true; save();
 }
 // 27 Dec 2026: the gaps left in M348 Unit 4 are dropped (not going back to them)
 if (!S.migU4Drop) {
@@ -1698,7 +1700,9 @@ if (!S.mig1218 && S.deadlines && S.deadlines["M348|TMA 02"] && S.deadlines["M348
   S.mig1218 = true; if (S.today && !S.today.entries.some(e => e.done)) S.today = null; save();
 }
 rebuildItems();
-evenSpread(); if (!S.migMstSpread2) { mstSpread(); rebuildItems(); invalidate(); }
+evenSpread(); if (!S.migMstSpread4) { mstSpread(); rebuildItems(); invalidate(); }
+// 1 Jan 2027: rebuild today's list once (it had lost the work fixed to today); ticked items stay
+if (!S.migToday0101 && todayISO() === "2027-01-01") { S.today = null; S.migToday0101 = true; save(); }
 $("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); applySky(); });
 addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(applySky, 200); });
 setInterval(() => weather(), 15 * 60000);

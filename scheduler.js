@@ -190,7 +190,9 @@
     for (let n = 0; n < maxDays && d <= end; n++, d = addDays(d, 1)) {
       if (!Object.keys(R).length) break;
       const c0 = capOf(d);
-      const forced = Object.keys(mov).filter(id => R[id] && (mov[id] === d || (mov[id] < d && d === start))).sort((a, b) => order[a] - order[b]);
+      // work fixed to a day (moved with ↷, or pinned by a plan change) goes on that day; anything left from an earlier day goes on the first day
+      const pin = state.pins || {};
+      const forced = Array.from(new Set(Object.keys(mov).concat(Object.keys(pin)))).filter(id => R[id] && [mov[id], pin[id]].some(x => x && (x === d || (x < d && d === start)))).sort((a, b) => order[a] - order[b]);
       if ((c0 === 0 || offBlock(d)) && !forced.length) { days.push({ date: d, off: true, entries: [] }); continue; }
       let c;
       if (opts.spread) {
