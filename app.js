@@ -1602,6 +1602,28 @@ function evenSpread() {
   if (S.today && S.today.date === t) S.today = null;
   S.migEven = true; save();
 }
+// 1 Jan 2027: 1–4 Jan are all MST374, finishing TMA 02 by the 4th, with the work spread equally over the four days
+// (the M348 TMA question she moved to today counts in today's share)
+function mstSpread() {
+  const t = todayISO(), from = "2027-01-01", to = "2027-01-04";
+  if (S.migMstSpread || t > to) return;
+  const r = S.settings.rules; if (!r) return;
+  if (r.alternate) { const dm = Object.assign({}, r.alternate.dayModule); for (let d = from; d <= to; d = P.addDays(d, 1)) dm[d] = "MST374"; r.alternate.dayModule = dm; }
+  const skip = new Set(skipList()), left = it => (it.minutes || 0) * (1 - Math.min(1, S.progress[it.id] || 0));
+  const ch = ITEMS.filter(i => i.module === "MST374" && i.type !== "marker");
+  const fin = ch.findIndex(i => i.finish && i.tma === "TMA 02");
+  let tot = 0; for (let i = 0; i <= fin; i++) if (!skip.has(ch[i].id)) tot += left(ch[i]);
+  for (const id of Object.keys(S.moved || {})) { const it = BYID[id]; if (it && S.moved[id] >= t && S.moved[id] <= to && it.module !== "MST374") tot += left(it); }
+  const days = []; for (let d = t < from ? from : t; d <= to; d = P.addDays(d, 1)) days.push(d);
+  const pr = Math.max(0.2, paceRatio()), share = Math.ceil(tot * 1.08 / pr / days.length / 5) * 5;
+  const doneToday = (S.log || []).filter(l => l.d === t).reduce((a, l) => a + (l.b || 0), 0) / pr;
+  const st = S.settings; st.dayMins = Object.assign({}, st.dayMins);
+  for (const d of days) st.dayMins[d] = share + (d === t ? Math.round(doneToday) : 0);
+  r.evenDates = days; r.workDates = Array.from(new Set((r.workDates || []).concat(days))); r.key = "";
+  S.deadlines = S.deadlines || {}; S.deadlines["MST374|TMA 02"] = Object.assign({}, S.deadlines["MST374|TMA 02"], { target: to });
+  if (S.today && S.today.date === t) S.today = null;
+  S.migMstSpread = true; save();
+}
 // 27 Dec 2026: the gaps left in M348 Unit 4 are dropped (not going back to them)
 if (!S.migU4Drop) {
   S.skip = Array.from(new Set((S.skip || []).concat(["M348-0096", "M348-0097", "M348-0098", "M348-0099", "M348-0100", "M348-0101", "M348-0102"].filter(id => (S.progress[id] || 0) < 0.999))));
@@ -1657,7 +1679,7 @@ if (!S.mig1218 && S.deadlines && S.deadlines["M348|TMA 02"] && S.deadlines["M348
   S.mig1218 = true; if (S.today && !S.today.entries.some(e => e.done)) S.today = null; save();
 }
 rebuildItems();
-evenSpread();
+evenSpread(); mstSpread();
 $("#night").addEventListener("click", () => { S.night = !S.night; save(); render(); applySky(); });
 addEventListener("resize", () => { clearTimeout(window._rs); window._rs = setTimeout(applySky, 200); });
 setInterval(() => weather(), 15 * 60000);
